@@ -49,6 +49,14 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     let meshVPNs = MeshVPNManager()
     let monitor = LinkQualityMonitor()
     let devTools = DevToolsManager()
+    let ports: PortsManager
+    let network = NetworkHistoryManager()
+    let checkup = NetworkCheckupManager()
+    let machines = MachinesManager()
+    var currentWiFiName: String? { networkMonitor.currentSSID }
+    var activeNetworkProfileName: String? {
+        networkProfiles.profiles.first { $0.id == networkProfiles.activeProfileID }?.name
+    }
     private let configStorage: ConfigStorageService
     private let parser = WireGuardConfigParser()
     private let toolLocator = WireGuardToolLocator()
@@ -69,6 +77,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     /// around a system wake would otherwise trigger two concurrent stop/start
     /// cycles on the same tunnel interfaces.
     private var isRestartingActiveTunnelInterfaces = false
+    private var recovery = TunnelRecovery()
+    static let autoRecoveryKey = "reconnectUnresponsiveTunnels"
     private let shutdownCoordinator = TunnelShutdownCoordinator()
     private var pollingInProgress = false
     private var networkSettingsOperations = 0
@@ -116,8 +126,22 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         self.log = log ?? .shared
         self.notificationService = notificationService ?? .shared
         self.networkProfiles = NetworkProfileManager(commandService: commandService, networkMonitor: networkMonitor)
+        self.ports = PortsManager(commandService: commandService)
         guard automaticallyInitialize else { return }
         monitor.attach { [weak self] in self?.tunnels.filter(\.isActive) ?? [] }
+        monitor.onEvent = { [weak self] event in self?.network.record(event) }
+        network.onVPNLost = { [weak self] event in
+            guard let self else { return }
+            self.log.warning("\(event.title): \(event.detail)")
+            Task { try? await self.notificationService.postNetworkAlert(title: event.title, body: event.detail) }
+        }
+        network.start { [weak self] in
+            let tunnels = self?.tunnels ?? []
+            return NetworkHistoryManager.State(
+                busy: tunnels.contains { self?.isTunnelBusy($0.id) == true },
+                ownInterfaces: Set(tunnels.filter(\.isActive).compactMap(\.interfaceName)),
+                wifiName: self?.networkMonitor.currentSSID)
+        }
         // Relay networkMonitor changes so views observing TunnelManager redraw on network state changes
         networkCancellable = self.networkMonitor.objectWillChange
             .sink { [weak self] in self?.objectWillChange.send() }
@@ -536,6 +560,13 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         connectionFeedback.status(for: tunnel.id)
     }
 
+    /// A tunnel nobody asked to stop is down: no alert over the user's work, but a system
+    /// notification (if enabled in Settings), so it is seen with the app in the background.
+    private func reportDrop(_ tunnel: Tunnel, message: String) async {
+        await reportTunnelFailure(tunnel, message: message, automatic: true)
+        try? await notificationService.postError(tunnelName: tunnel.name, message: message)
+    }
+
     private func reportTunnelFailure(_ tunnel: Tunnel, message: String, automatic: Bool) async {
         monitor.recordError(tunnel, message: message)
         if let alert = connectionFeedback.failed(tunnel.id, message: message, automatic: automatic) {
@@ -672,6 +703,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 log.info("Tunnel \(liveTunnel.name) connected in \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - connectStarted))s; interface=\(tunnels[index].interfaceName ?? "unknown")")
             }
             if !isAutoConnect && statusConfirmed && tunnels[index].isActive {
+                FeedbackStats.recordConnection()
                 try? await notificationService.postConnected(tunnelName: liveTunnel.name)
             }
         } catch {
@@ -965,6 +997,9 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         }
         tunnels = updatedTunnels
         try? configStorage.deleteConfig(at: URL(fileURLWithPath: liveTunnel.configPath))
+        // A chain without one of its legs only keeps the other from joining a new one.
+        let remaining = hopChains.filter { $0.hopTunnelID != liveTunnel.id && $0.exitTunnelID != liveTunnel.id }
+        if remaining.count != hopChains.count { saveHopChains(remaining) }
         updateWarnings()
         log.info("Deleted tunnel: \(liveTunnel.name)")
     }
@@ -1055,6 +1090,11 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     @discardableResult
     func refreshStatus(reportError: Bool = true) async -> Bool {
         let previouslyActiveInventory = Set(tunnels.filter { $0.isActive && $0.inventoryCommand != nil }.map(\.id))
+        // Only a tunnel already up and idle before the status is requested can be seen to drop:
+        // at launch, or with a status older than a connect, its absence proves nothing.
+        let settled = isInitialized && !isLoading && !isShuttingDown
+            ? Set(tunnels.filter { $0.isActive && !isTunnelBusy($0.id) }.map(\.id)) : []
+        var dropped: [Tunnel] = []
         guard await statusMonitor.refresh() else {
             let detail = statusMonitor.lastErrorDescription ?? "Unknown status error"
             guard reportError else {
@@ -1153,8 +1193,9 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             } else {
                 // Not in wg show → not active
                 if updatedTunnels[index].isActive {
-                    if !connectingTunnels.contains(updatedTunnels[index].id) {
-                        connectionFeedback.lost(updatedTunnels[index].id)
+                    let id = updatedTunnels[index].id
+                    if connectionFeedback.vanished(id, wasSettled: settled.contains(id), isBusy: isTunnelBusy(id)) {
+                        dropped.append(updatedTunnels[index])
                     }
                     log.info("Status \(updatedTunnels[index].name): interface no longer present in the helper snapshot")
                     updatedTunnels[index].isActive = false
@@ -1170,8 +1211,13 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 }
             }
         }
+        let runningChains = HopChain.running(hopChains, active: activeTunnelIDs)
         if updatedTunnels != tunnels {
             tunnels = updatedTunnels
+        }
+        // A restart checks its own chains once the hops are back.
+        if !isRestartingActiveTunnelInterfaces {
+            await stopOrphanedExits(runningChains.filter { !connectingTunnels.contains($0.hopTunnelID) })
         }
         for tunnel in tunnels where !tunnel.isActive && previouslyActiveInventory.contains(tunnel.id) {
             do { try await protectInventory(tunnel) }
@@ -1181,6 +1227,11 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         // A tunnel that dropped (or came back) outside our control must not leave its
         // domain-scoped resolvers pointing at an unreachable DNS server.
         await syncSplitDNSState()
+        for tunnel in dropped {
+            await reportDrop(tunnel, message: killSwitchArmedTunnelIDs.contains(tunnel.id)
+                ? "Disconnected unexpectedly. The kill switch is blocking traffic."
+                : "Disconnected unexpectedly. Traffic is no longer going through this tunnel.")
+        }
         return true
     }
 
@@ -1210,10 +1261,13 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 }
                 if self.hasActiveTunnels {
                     await self.refreshStatus(reportError: false)
+                    await self.recoverUnresponsiveTunnels()
                 }
                 tick += 1
                 if tick % managedRefreshEveryNTicks == 0 {
-                    await self.loadManagedTunnels()
+                    if await self.loadManagedTunnels() {
+                        await self.reconcileManagedKillSwitch()
+                    }
                 }
                 if self.hasActiveTunnels && tick % endpointRecheckEveryNTicks == 0 {
                     await self.checkEndpointReResolution()
@@ -1225,6 +1279,72 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     func stopPolling() {
         pollingTask?.cancel()
         pollingTask = nil
+    }
+
+    // MARK: - Reconnect
+
+    /// A chain restarts as a whole: the exit's route depends on the hop's interface.
+    private func restartGroup(of tunnel: Tunnel) -> Set<UUID> {
+        if let chain = activeOrBusyChain(containing: tunnel.id) { return [chain.hopTunnelID, chain.exitTunnelID] }
+        return [tunnel.id]
+    }
+
+    func canReconnect(_ tunnel: Tunnel) -> Bool {
+        guard canConnectTunnels, !isRestartingActiveTunnelInterfaces else { return false }
+        let group = restartGroup(of: tunnel)
+        let members = tunnels.filter { group.contains($0.id) }
+        return !members.isEmpty && members.allSatisfy { member in
+            member.isActive && !isTunnelBusy(member.id)
+                && !(member.scope == .managed && (member.managedPolicy?.usersCanDisconnect == false
+                                                  || member.managedPolicy?.usersCanConnect == false))
+        }
+    }
+
+    /// Stops and starts a connected tunnel, keeping its kill switch, routes and chain.
+    func reconnectTunnel(_ tunnel: Tunnel) async {
+        guard canReconnect(tunnel) else { return }
+        log.info("Reconnect requested for \(tunnel.name)")
+        await restartActiveTunnelInterfaces(onlyTunnelIDs: restartGroup(of: tunnel), cause: .user)
+    }
+
+    /// Off unless the user turns it on in Settings.
+    private func recoverUnresponsiveTunnels() async {
+        guard UserDefaults.standard.bool(forKey: Self.autoRecoveryKey) else {
+            recovery = TunnelRecovery()
+            return
+        }
+        let online = !networkMonitor.physicalAddresses.isEmpty
+        var restarts: Set<UUID> = []
+        for tunnel in tunnels where !isTunnelBusy(tunnel.id) {
+            let reading = TunnelRecovery.Reading(id: tunnel.id, isActive: tunnel.isActive, connectedAt: tunnel.connectedAt,
+                                                 lastHandshake: tunnel.lastHandshake, rx: tunnel.rxBytes, tx: tunnel.txBytes)
+            switch recovery.observe(reading, online: online, now: Date()) {
+            case .none:
+                continue
+            case .restart(let attempt):
+                guard canReconnect(tunnel) else { continue }
+                let detail = "Reconnecting, attempt \(attempt) of \(TunnelRecovery.waits.count)."
+                log.warning("\(tunnel.name) stopped answering. \(detail)")
+                network.record([NetworkEvent(time: Date(), kind: .recovery,
+                                             title: "\(tunnel.name) stopped answering", detail: detail)])
+                restarts.formUnion(restartGroup(of: tunnel))
+            case .giveUp:
+                let message = "Still no answer after \(TunnelRecovery.waits.count) reconnections. Check the server or the network."
+                log.warning("\(tunnel.name): \(message)")
+                monitor.recordError(tunnel, message: message)
+                try? await notificationService.postError(tunnelName: tunnel.name, message: message)
+            }
+        }
+        if !restarts.isEmpty { await restartActiveTunnelInterfaces(onlyTunnelIDs: restarts, cause: .recovery) }
+    }
+
+    /// A chain is shown as on while either leg is up.
+    func isChainActive(_ chain: HopChain) -> Bool {
+        tunnels.contains { ($0.id == chain.hopTunnelID || $0.id == chain.exitTunnelID) && $0.isActive }
+    }
+
+    func isChainBusy(_ chain: HopChain) -> Bool {
+        connectingChains.contains(chain.id) || isTunnelBusy(chain.hopTunnelID) || isTunnelBusy(chain.exitTunnelID)
     }
 
     // MARK: - Connection Test
@@ -1358,7 +1478,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     /// peer's DNS record changing only affects tunnels connected to that peer, and
     /// bouncing unrelated tunnels for it would be a needless connectivity blip
     /// (including tripping their kill switch for no reason).
-    private func restartActiveTunnelInterfaces(onlyTunnelIDs: Set<UUID>? = nil) async {
+    private func restartActiveTunnelInterfaces(onlyTunnelIDs: Set<UUID>? = nil, cause: RestartCause = .system) async {
         guard !isShuttingDown, !isRestartingActiveTunnelInterfaces else { return }
         isRestartingActiveTunnelInterfaces = true
         defer { isRestartingActiveTunnelInterfaces = false }
@@ -1368,13 +1488,25 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         let activeTunnels = tunnels.filter { $0.isActive && isInScope($0.id) }
         guard !activeTunnels.isEmpty else { return }
 
-        await withTaskGroup(of: Void.self) { group in
-            for tunnel in activeTunnels {
-                group.addTask { [weak self] in
-                    await self?.reconnectAfterWake(tunnel)
+        let running = HopChain.running(hopChains, active: activeTunnelIDs)
+        let phases = HopChain.restartPhases(activeTunnels.map(\.id), running: running)
+        func restart(_ ids: [UUID]) async {
+            await withTaskGroup(of: Void.self) { group in
+                for tunnel in activeTunnels where ids.contains(tunnel.id) {
+                    group.addTask { [weak self] in
+                        await self?.reconnectAfterWake(tunnel, cause: cause)
+                    }
                 }
             }
         }
+        if !phases.first.isEmpty {
+            await restart(phases.first)
+            await refreshStatus(reportError: false)
+            await stopOrphanedExits(running)
+            // The route first, so that the exit's first packets already go through the hop.
+            for chain in running { await reconnectHopChainAfterWake(chain) }
+        }
+        await restart(phases.then)
 
         await refreshStatus(reportError: false)
         // Re-arm (idempotent) any kill-switch tunnel that's active again — the
@@ -1402,6 +1534,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         for chain in hopChains where chain.isEnabled {
             await reconnectHopChainAfterWake(chain)
         }
+        await stopOrphanedExits(running)
         await checkIPFamilyRoutes()
         // Retry any rule action deferred while this restart was busy.
         await handleNetworkChange()
@@ -1442,7 +1575,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         await restartActiveTunnelInterfaces(onlyTunnelIDs: changedTunnelIDs)
     }
 
-    private func reconnectAfterWake(_ tunnel: Tunnel) async {
+    private func reconnectAfterWake(_ tunnel: Tunnel, cause: RestartCause = .system) async {
         guard canConnectTunnels else { return }
         guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }) else { return }
         let liveTunnel = tunnels[index]
@@ -1472,7 +1605,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             let usersCanDisconnect = current.scope != .managed || current.managedPolicy?.usersCanDisconnect != false
             // Chain legs stop only through the chain controls, as in disconnectTunnel.
             let isChainLeg = activeOrBusyChain(containing: current.id) != nil
-            if usersCanDisconnect && !isChainLeg && (networkMonitor.matchesDisconnect(current)
+            if cause != .user && usersCanDisconnect && !isChainLeg && (networkMonitor.matchesDisconnect(current)
                 || (networkMonitor.wasAutoConnected(current.id) && current.autoConnectRule.connect.enabled
                     && !networkMonitor.matchesConnect(current))) {
                 log.info("Network no longer permits automatic reconnection for \(current.name)")
@@ -1501,11 +1634,18 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 savePersonalTunnelsOnly()
                 updateWarnings()
             }
+            let lead = cause == .system ? "Lost connection after sleep" : "Could not reconnect"
             let message = killSwitchArmedTunnelIDs.contains(liveTunnel.id)
-                ? "Lost connection after sleep - kill switch is blocking traffic until it reconnects."
-                : "Lost connection after sleep: \(error.localizedDescription)"
-            await reportTunnelFailure(liveTunnel, message: message, automatic: true)
+                ? "\(lead) - kill switch is blocking traffic until it reconnects."
+                : "\(lead): \(error.localizedDescription)"
+            await reportDrop(liveTunnel, message: message)
         }
+    }
+
+    /// Why active tunnels are being restarted: the system changed under them (wake, new address),
+    /// the user asked, or they stopped answering.
+    enum RestartCause {
+        case system, user, recovery
     }
 
     @discardableResult
@@ -1682,6 +1822,26 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         log.info("Kill switch updated for shared tunnel \(liveTunnel.name): enabled=\(enabled)")
         if let refreshed = tunnels.first(where: { $0.id == liveTunnel.id }) {
             await applyKillSwitchToggle(for: refreshed, enabled: enabled)
+        }
+    }
+
+    /// An administrator can switch a shared tunnel's kill switch on or off from another account while
+    /// this one is connected: the policy reloads, but nothing armed or released the rules. Do it here,
+    /// so the switch the app shows is the protection that is really loaded.
+    private func reconcileManagedKillSwitch() async {
+        guard !isShuttingDown else { return }
+        let plan = ManagedKillSwitchPlan.actions(
+            for: tunnels.map {
+                ManagedKillSwitchPlan.Tunnel(id: $0.id, isManaged: $0.scope == .managed, isActive: $0.isActive,
+                                             wantsKillSwitch: $0.isKillSwitchEnabled)
+            },
+            armed: killSwitchArmedTunnelIDs)
+        guard !plan.isEmpty else { return }
+        for id in plan.arm {
+            if let tunnel = tunnels.first(where: { $0.id == id }) { await armKillSwitch(for: tunnel) }
+        }
+        for id in plan.disarm {
+            if let tunnel = tunnels.first(where: { $0.id == id }) { await disarmKillSwitch(for: tunnel) }
         }
     }
 
@@ -1982,7 +2142,29 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             Self.resolveIPLiteral(parsed.host)
         }.value
         guard let exitPeerIP = resolved else { return nil }
-        return RouteEntry(cidr: "\(exitPeerIP)/32", gateway: nil, interfaceName: hopInterfaceName)
+        return RouteEntry(cidr: HopChain.hostCIDR(exitPeerIP), gateway: nil, interfaceName: hopInterfaceName)
+    }
+
+    /// Every route a chain needs: the exit's server through the hop and, when the exit would
+    /// otherwise swallow it, the hop's server through the physical network. Nil if either
+    /// cannot be worked out: a chain without them leaks or loops.
+    private func chainRoutes(hop: Tunnel, exit: Tunnel, hopInterfaceName: String) async -> [RouteEntry]? {
+        guard let exitEntry = await exitRouteEntry(exitTunnel: exit, hopInterfaceName: hopInterfaceName) else { return nil }
+        guard let endpoint = hop.endpoint, let parsed = Self.parseEndpoint(endpoint) else { return nil }
+        guard let server = await Task.detached(operation: { Self.resolveIPLiteral(parsed.host) }).value else { return nil }
+        guard HopChain.needsHopServerRoute(hopServer: server, hopAllowedIPs: hop.allowedIPs, exitAllowedIPs: exit.allowedIPs) else {
+            return [exitEntry]
+        }
+        let ipv6 = server.contains(":")
+        guard let route = await Task.detached(operation: { DefaultRouteService.currentDefaultRoute(ipv6: ipv6) }).value else { return nil }
+        return [exitEntry, RouteEntry(cidr: HopChain.hostCIDR(server), gateway: route.gateway,
+                                      interfaceName: route.gateway == nil ? route.interfaceName : nil)]
+    }
+
+    /// The chain `tunnelID` is a leg of, while that chain is up: it has to go down and come back
+    /// as a whole.
+    func runningChain(containing tunnelID: UUID) -> HopChain? {
+        HopChain.running(hopChains, active: activeTunnelIDs).first { $0.hopTunnelID == tunnelID || $0.exitTunnelID == tunnelID }
     }
 
     /// Brings up a hop chain: connects the hop tunnel, routes the exit tunnel's own
@@ -2020,14 +2202,14 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             await disconnectTunnel(liveHop)
             return
         }
-        guard let routeEntry = await exitRouteEntry(exitTunnel: exit, hopInterfaceName: hopInterface) else {
-            errorMessage = "Could not resolve \(exit.name)'s endpoint address; multi-hop chain aborted."
+        guard let routes = await chainRoutes(hop: liveHop, exit: exit, hopInterfaceName: hopInterface) else {
+            errorMessage = "Could not work out the routes from \(hop.name) to \(exit.name); multi-hop chain aborted."
             await disconnectTunnel(liveHop)
             return
         }
 
         do {
-            try await commandService.syncRoutes(ownerId: chain.id, entries: [routeEntry])
+            try await installHopRoutes(chain, routes, keepingHopServer: false)
         } catch {
             errorMessage = "Failed to route \(exit.name) through \(hop.name): \(error.localizedDescription)"
             await disconnectTunnel(liveHop)
@@ -2037,6 +2219,17 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         await connectTunnel(exit)
         guard let liveExit = tunnels.first(where: { $0.id == exit.id }), liveExit.isActive else {
             errorMessage = "Failed to connect exit tunnel \(exit.name); rolling back multi-hop chain."
+            try? await commandService.syncRoutes(ownerId: chain.id, entries: [])
+            await disconnectTunnel(liveHop)
+            return
+        }
+        // With all traffic routed to the exit, wg-quick has just pointed the exit's server at the
+        // physical gateway, over the route above: remove it and add it again.
+        do {
+            try await installHopRoutes(chain, routes, keepingHopServer: true)
+        } catch {
+            errorMessage = "Failed to keep \(exit.name) routed through \(hop.name): \(error.localizedDescription)"
+            await disconnectTunnel(liveExit)
             try? await commandService.syncRoutes(ownerId: chain.id, entries: [])
             await disconnectTunnel(liveHop)
             return
@@ -2065,7 +2258,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         if let hop = tunnels.first(where: { $0.id == chain.hopTunnelID }), hop.isActive {
             guard await disconnectTunnel(hop) else { return false }
         }
-        log.info("Hop chain disconnected: \(chain.hopTunnelID) -> \(chain.exitTunnelID)")
+        let name = { (id: UUID) in self.tunnels.first { $0.id == id }?.name ?? "?" }
+        log.info("Hop chain disconnected: \(name(chain.hopTunnelID)) -> \(name(chain.exitTunnelID))")
         return true
     }
 
@@ -2085,16 +2279,65 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
               let exit = tunnels.first(where: { $0.id == chain.exitTunnelID }), exit.isActive else {
             return
         }
-        guard let routeEntry = await exitRouteEntry(exitTunnel: exit, hopInterfaceName: hopInterface) else {
-            log.warning("Hop chain wake resync: could not resolve \(exit.name)'s endpoint address")
+        guard let routes = await chainRoutes(hop: hop, exit: exit, hopInterfaceName: hopInterface) else {
+            log.warning("Hop chain wake resync: could not work out the routes from \(hop.name) to \(exit.name)")
+            await stopChainExit(chain, because: "its routes could not be worked out")
             return
         }
         do {
-            try await commandService.syncRoutes(ownerId: chain.id, entries: [])
-            try await commandService.syncRoutes(ownerId: chain.id, entries: [routeEntry])
+            // The network may have changed: the system can have dropped either route.
+            try await installHopRoutes(chain, routes, keepingHopServer: false)
         } catch {
             log.warning("Hop chain wake resync failed for \(hop.name) -> \(exit.name): \(error.localizedDescription)")
+            await stopChainExit(chain, because: "the route through \(hop.name) could not be restored")
         }
+    }
+
+    /// Removes first, so a route is added again even if the helper already tracks it. With the exit
+    /// up, `keepingHopServer` leaves the hop server's route (every entry after the first) in place:
+    /// without it, even for a moment, a full-tunnel exit takes the hop's packets and the two loop.
+    private func installHopRoutes(_ chain: HopChain, _ entries: [RouteEntry], keepingHopServer: Bool) async throws {
+        try await commandService.syncRoutes(ownerId: chain.id, entries: keepingHopServer ? Array(entries.dropFirst()) : [])
+        try await commandService.syncRoutes(ownerId: chain.id, entries: entries)
+    }
+
+    private var activeTunnelIDs: Set<UUID> { Set(tunnels.filter(\.isActive).map(\.id)) }
+
+    private func stopOrphanedExits(_ wasRunning: [HopChain]) async {
+        for chain in HopChain.orphaned(wasRunning, active: activeTunnelIDs) where !connectingChains.contains(chain.id) {
+            await stopChainExit(chain, because: "its first hop is down")
+        }
+    }
+
+    /// Takes a chain's exit down. A kill switch armed on it stays armed, as after any drop.
+    private func stopChainExit(_ chain: HopChain, because reason: String) async {
+        guard let exit = tunnels.first(where: { $0.id == chain.exitTunnelID }), exit.isActive else { return }
+        let wasBusy = !connectingChains.insert(chain.id).inserted
+        defer { if !wasBusy { connectingChains.remove(chain.id) } }
+        log.warning("Stopping \(exit.name), the exit of a multi-hop chain: \(reason)")
+        let blocking = killSwitchArmedTunnelIDs.contains(exit.id)
+        if blocking {
+            do {
+                try await commandService.stopTunnel(configPath: exit.runtimeConfigPath ?? exit.configPath)
+            } catch {
+                errorMessage = "Could not stop \(exit.name): \(error.localizedDescription). Disconnect it: \(reason)"
+                return
+            }
+            if let index = tunnels.firstIndex(where: { $0.id == exit.id }) {
+                tunnels[index].isActive = false
+                tunnels[index].connectedAt = nil
+                tunnels[index].runtimeConfigPath = nil
+                tunnels[index].interfaceName = nil
+                savePersonalTunnelsOnly()
+                updateWarnings()
+            }
+        } else if await !disconnectTunnel(exit) {
+            errorMessage = "Could not stop \(exit.name). Disconnect it: \(reason)"
+            return
+        }
+        try? await commandService.syncRoutes(ownerId: chain.id, entries: [])
+        await reportDrop(exit, message: "Disconnected because \(reason): on its own it would show its server your own address."
+            + (blocking ? " The kill switch is blocking traffic." : ""))
     }
 
     /// Splits a `wg show`-style endpoint string ("host:port" or "[host]:port" for IPv6) into its parts.

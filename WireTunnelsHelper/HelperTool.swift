@@ -3,8 +3,8 @@ import Darwin.membership
 import Foundation
 import Security
 
-private let helperVersionNumber = "1.1.0"
-private let helperProtocolRevisionValue = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush"
+private let helperVersionNumber = "1.2.0"
+private let helperProtocolRevisionValue = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch"
 private let applicationIdentifier = "com.fmdigitech.WireTunnels"
 private let applicationTeamIdentifier = "48W4Z4X56T"
 private let clientCodeRequirement = """
@@ -606,7 +606,14 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
         catch { reply(nil, "Unable to encode helper diagnostics") }
     }
 
+    /// Every XPC connection gets its own session and queue, while routes, DNS and alias files
+    /// belong to the whole Mac. A retry after a timeout, or another user's app, must not run an
+    /// up or down in the middle of this one.
+    private static let tunnelLifecycleLock = NSLock()
+
     func startTunnel(named name: String, reply: @escaping (Bool, String?) -> Void) {
+        Self.tunnelLifecycleLock.lock()
+        defer { Self.tunnelLifecycleLock.unlock() }
         guard let configURL = validatedRuntimeConfig(named: name, allowLegacy: false) else {
             reply(false, "Invalid tunnel configuration name")
             return
@@ -663,6 +670,8 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
     }
 
     func stopTunnel(named name: String, reply: @escaping (Bool, String?) -> Void) {
+        Self.tunnelLifecycleLock.lock()
+        defer { Self.tunnelLifecycleLock.unlock() }
         guard let configURL = validatedRuntimeConfig(named: name, allowLegacy: true) else {
             reply(false, "Invalid or missing tunnel configuration")
             return
@@ -826,8 +835,11 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
     private static let killSwitchAnchor = InventoryRoutingService.killSwitchAnchor
     private static let legacyKillSwitchAnchor = "com.fmdigitech.wiretunnels.killswitch"
 
-    /// Loads (or, for an empty list, flushes) PF pass-through rules for the given
-    /// tunnel interfaces/endpoints into a single dedicated anchor. Never disables
+    private static let killSwitchStore = KillSwitchStore(
+        file: systemRoot.appendingPathComponent("kill-switch-state.json"))
+
+    /// Replaces the caller's PF pass-through rules for the given tunnel
+    /// interfaces/endpoints, keeping other users', in a single dedicated anchor. Never disables
     /// PF globally or touches any anchor but our own — PF is a shared system
     /// resource other software may also rely on.
     func syncKillSwitch(entries: Data, reply: @escaping (Bool, String?) -> Void) {
@@ -854,29 +866,34 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
             }
         }
 
+        do {
+            try Self.killSwitchStore.update(decoded, uid: clientUser.uid) { try loadKillSwitchRules($0) }
+            reply(true, nil)
+        } catch {
+            reply(false, error.localizedDescription)
+        }
+    }
+
+    /// `entries` are those of every user: an empty list means nobody has a kill switch on.
+    private func loadKillSwitchRules(_ entries: [KillSwitchEntry]) throws {
         let pfctl = URL(fileURLWithPath: "/sbin/pfctl")
 
-        guard !decoded.isEmpty else {
+        guard !entries.isEmpty else {
             let result = runCommand(executable: pfctl, arguments: ["-a", Self.killSwitchAnchor, "-F", "all"])
             let legacy = runCommand(executable: pfctl, arguments: ["-a", Self.legacyKillSwitchAnchor, "-F", "all"])
-            if result.exitCode == 0 && legacy.exitCode == 0 {
-                reply(true, nil)
-            } else {
-                reply(false, "Unable to clear kill switch rules")
+            guard result.exitCode == 0 && legacy.exitCode == 0 else {
+                throw HelperError.killSwitch("Unable to clear kill switch rules")
             }
             return
         }
 
-        let rulesText = KillSwitchEntry.rules(for: decoded)
-
         let loadResult = runCommand(
             executable: pfctl,
             arguments: ["-a", Self.killSwitchAnchor, "-f", "-"],
-            standardInput: rulesText
+            standardInput: KillSwitchEntry.rules(for: entries)
         )
         guard loadResult.exitCode == 0 else {
-            reply(false, commandError(loadResult, fallback: "Unable to load kill switch rules"))
-            return
+            throw HelperError.killSwitch(commandError(loadResult, fallback: "Unable to load kill switch rules"))
         }
 
         // Idempotent enable — "pf already enabled" is not a failure, same
@@ -884,18 +901,14 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
         let enableResult = runCommand(executable: pfctl, arguments: ["-e"])
         let alreadyEnabled = (enableResult.stdout + enableResult.stderr).contains("pf already enabled")
         guard enableResult.exitCode == 0 || alreadyEnabled else {
-            reply(false, commandError(enableResult, fallback: "Unable to enable packet filter"))
-            return
+            throw HelperError.killSwitch(commandError(enableResult, fallback: "Unable to enable packet filter"))
         }
 
         // Replace the old anchor only after its replacement has loaded.
         let legacy = runCommand(executable: pfctl, arguments: ["-a", Self.legacyKillSwitchAnchor, "-F", "all"])
         guard legacy.exitCode == 0 else {
-            reply(false, commandError(legacy, fallback: "Unable to clear legacy kill switch rules"))
-            return
+            throw HelperError.killSwitch(commandError(legacy, fallback: "Unable to clear legacy kill switch rules"))
         }
-
-        reply(true, nil)
     }
 
     private static func isValidInterfaceName(_ value: String) -> Bool {
@@ -1910,6 +1923,32 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
         }
     }
 
+    func applyProfileFirewall(reply: @escaping (Bool, String?) -> Void) {
+        guard callerIsAdministrator else {
+            reply(false, "Only administrators can turn the firewall on for a network profile")
+            return
+        }
+        do {
+            try FirewallProfileService.shared.apply()
+            reply(true, nil)
+        } catch {
+            reply(false, error.localizedDescription)
+        }
+    }
+
+    func releaseProfileFirewall(reply: @escaping (Bool, String?) -> Void) {
+        guard callerIsAdministrator else {
+            reply(false, "Only administrators can restore the firewall after a network profile")
+            return
+        }
+        do {
+            try FirewallProfileService.shared.release()
+            reply(true, nil)
+        } catch {
+            reply(false, error.localizedDescription)
+        }
+    }
+
     /// Empties the system's DNS cache so answers from the previous resolvers are not reused.
     /// Open to every user of the app: it changes nothing but what the Mac has cached.
     func flushDNSCache(reply: @escaping (Bool, String?) -> Void) {
@@ -1921,6 +1960,62 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
         let signal = runCommand(executable: URL(fileURLWithPath: "/usr/bin/killall"), arguments: ["-HUP", "mDNSResponder"], timeout: 10)
         reply(signal.exitCode == 0,
               signal.exitCode == 0 ? nil : commandError(signal, fallback: "Unable to restart the DNS responder"))
+    }
+
+    // MARK: Listening ports
+
+    /// Every process of the Mac that waits on a port. Administrators only: it shows what other
+    /// users and macOS itself are running.
+    func listListeningSockets(reply: @escaping (Data?, String?) -> Void) {
+        guard callerIsAdministrator else {
+            reply(nil, "Only administrators can see the processes of other users")
+            return
+        }
+        guard let sockets = listeningSockets(), let data = try? JSONEncoder().encode(sockets) else {
+            reply(nil, "Unable to list listening ports")
+            return
+        }
+        reply(data, nil)
+    }
+
+    /// Ends a process of another user or of macOS. The caller must be an administrator with a
+    /// valid administrator authorization; the process must still listen on that port, be the one the user saw and not
+    /// be one the Mac cannot do without. No other PID is ever signalled.
+    func terminateListeningProcess(request: Data, authorization: Data, reply: @escaping (Bool, String?) -> Void) {
+        guard callerIsAdministrator else {
+            reply(false, "Only administrators can end the processes of other users")
+            return
+        }
+        do {
+            try validateAdminAuthorization(authorization)
+        } catch {
+            reply(false, error.localizedDescription)
+            return
+        }
+        guard let termination = try? JSONDecoder().decode(TerminationRequest.self, from: request) else {
+            reply(false, "Invalid request")
+            return
+        }
+        guard let sockets = listeningSockets() else {
+            reply(false, "Unable to check the process before ending it")
+            return
+        }
+        if let refusal = ProcessTermination.refusal(for: termination, in: sockets, ownPIDs: [getpid()]) {
+            reply(false, refusal)
+            return
+        }
+        let failure = ProcessTermination.signal(termination)
+        NSLog("%@ process %d on port %d for uid %d: %@", termination.force ? "Killed" : "Asked to quit",
+              termination.pid, termination.port, clientUser.uid, failure ?? "done")
+        reply(failure == nil, failure)
+    }
+
+    private func listeningSockets() -> [ListeningSocket]? {
+        let result = runCommand(executable: URL(fileURLWithPath: "/usr/sbin/lsof"),
+                                arguments: ListeningPortParser.lsofArguments, timeout: 10)
+        // lsof exits 1 when one of its selections is empty, with the others printed.
+        guard result.exitCode == 0 || !result.stdout.isEmpty else { return nil }
+        return ProcessInspector.enrich(ListeningPortParser.parse(result.stdout))
     }
 
     private func runProfileDNS(_ arguments: [String], reply: @escaping (Bool, String?) -> Void) {
@@ -2051,6 +2146,7 @@ private enum HelperError: LocalizedError {
     case privilegedHook(String)
     case controlCharacter
     case accessDenied(String)
+    case killSwitch(String)
 
     var errorDescription: String? {
         switch self {
@@ -2066,6 +2162,8 @@ private enum HelperError: LocalizedError {
         case .controlCharacter:
             return "Tunnel configuration contains control characters"
         case .accessDenied(let reason):
+            return reason
+        case .killSwitch(let reason):
             return reason
         }
     }

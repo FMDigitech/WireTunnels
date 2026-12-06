@@ -41,6 +41,7 @@ WG_QUICK_EXTRA_PATCHES=(
     "${SRCROOT}/Scripts/wg-quick-active-dns.patch"
     "${SRCROOT}/Scripts/wg-quick-dns-recovery.patch"
     "${SRCROOT}/Scripts/wg-quick-loop-guard.patch"
+    "${SRCROOT}/Scripts/wg-quick-interface-claim.patch"
 )
 # awg-quick gets the same chain, then this one: its own socket directory, and awg for wg.
 AWG_QUICK_PATCH="${SRCROOT}/Scripts/awg-quick-socket-dir.patch"
@@ -56,8 +57,8 @@ fi
 source "$VERSIONS_FILE"
 
 # Xcode runs script phases with a minimal PATH that leaves out where Go is usually installed
-# (the official installer, Homebrew on Apple silicon and on Intel). Add those places.
-for go_dir in /usr/local/go/bin /opt/homebrew/bin /usr/local/bin; do
+# (the official installer, Homebrew on Apple silicon and on Intel, MacPorts). Add those places.
+for go_dir in /usr/local/go/bin /opt/homebrew/bin /usr/local/bin /opt/local/bin; do
     if [[ -x "$go_dir/go" ]]; then
         PATH="$go_dir:$PATH"
         export PATH
@@ -70,7 +71,7 @@ check_prerequisites() {
     local missing=0
 
     if ! command -v go &>/dev/null; then
-        echo_error "Go not found. Install with: brew install go"
+        echo_error "Go not found. Install it from go.dev/dl, with Homebrew (brew install go) or with MacPorts (port install go)"
         echo_error "Then re-build the project."
         missing=1
     else

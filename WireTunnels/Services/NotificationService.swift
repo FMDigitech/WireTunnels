@@ -91,6 +91,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         )
     }
 
+    func postNetworkAlert(title: String, body: String) async throws {
+        try await post(title: title, body: body)
+    }
+
     private func post(title: String, body: String) async throws {
         guard defaults.bool(forKey: Self.showNotificationsPreferenceKey) else { return }
 

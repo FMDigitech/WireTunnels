@@ -471,6 +471,12 @@ struct TunnelDetailView: View {
                         .buttonStyle(.link)
                         .help("Open this tunnel as a full-width page")
                 }
+                if live.isActive {
+                    Button("Reconnect") { Task { await tunnelManager.reconnectTunnel(live) } }
+                        .disabled(!tunnelManager.canReconnect(live))
+                        .help(tunnelManager.hopChains.contains { $0.hopTunnelID == live.id || $0.exitTunnelID == live.id }
+                              ? "Stop and start the tunnel, or both tunnels while its chain is up" : "Stop and start this tunnel")
+                }
                 Button {
                     connectionBinding.wrappedValue = !live.isActive
                 } label: {

@@ -53,7 +53,7 @@ grep -q 'releaseProfileProxy' "$MANAGER" || fail "the proxy must be released"
 grep -q 'flushAfterDNSChange' "$MANAGER" || fail "a DNS change must flush the cache"
 
 # The protocol revision changed, so an older helper (without these calls) gets replaced.
-grep -q 'proxy-flush"' "$HELPER" || fail "the helper protocol revision must name the new calls"
-grep -q 'proxy-flush"' "$COMMAND_SERVICE" || fail "the app must expect the new helper protocol revision"
+grep -q 'ProtocolRevision.*proxy-flush' "$HELPER" || fail "the helper protocol revision must name the new calls"
+grep -q 'ProtocolRevision.*proxy-flush' "$COMMAND_SERVICE" || fail "the app must expect the new helper protocol revision"
 
 echo "PASS: profile proxy and DNS flush wiring"

@@ -8,6 +8,7 @@ struct NetworkProfilesView: View {
     let tunnels: [Tunnel]
     @State private var editing: NetworkProfile?
     @State private var isNew = false
+    @State private var showsEncryptedDNS = false
     @State private var selectedID: UUID?
     @Environment(\.masterIsCompact) private var compact
 
@@ -52,6 +53,7 @@ struct NetworkProfilesView: View {
         }
         .padding()
         .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented: $showsEncryptedDNS) { EncryptedDNSSheet(currentSSID: manager.currentSSID) }
         .sheet(item: $editing) { profile in
             NetworkProfileEditor(profile: profile, isNew: isNew, currentSSID: manager.currentSSID, tunnels: tunnels, manager: manager) { saved, placeAtTop in
                 var updated = manager.profiles
@@ -68,13 +70,18 @@ struct NetworkProfilesView: View {
         }
     }
 
+    private func add(_ profile: NetworkProfile) {
+        isNew = true
+        editing = profile
+    }
+
     // MARK: Header and banner
 
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Network Profiles").font(.title2.bold())
-                Text("Pick DNS servers, a proxy, tunnels or a Shortcut when you join a network. A connected tunnel's own DNS always wins, and changing DNS needs an administrator account.")
+                Text("Pick DNS servers, a proxy, the firewall, tunnels or a Shortcut when you join a network. A connected tunnel's own DNS always wins, and changing DNS needs an administrator account.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
@@ -85,12 +92,15 @@ struct NetworkProfilesView: View {
             }
             .disabled(manager.isFlushingDNS)
             .help("Empties the system's DNS cache. It is also done by itself whenever a profile changes the DNS servers.")
-            Button {
-                isNew = true
-                editing = NetworkProfile(name: "")
+            Menu {
+                Button("Empty Profile") { add(NetworkProfile(name: "")) }
+                Button("Public Wi-Fi Mode") { add(.publicWiFi) }
+                Divider()
+                Button("Encrypted DNS Profile…") { showsEncryptedDNS = true }
             } label: {
                 Label("Add Profile", systemImage: "plus")
             }
+            .fixedSize()
         }
     }
 
@@ -204,7 +214,7 @@ struct NetworkProfilesView: View {
                     case .disabled:
                         Notice(tone: .info, title: "Disabled", message: "It is skipped when the app looks for a match.")
                     case .inactive:
-                        Notice(tone: .info, title: "Not active", message: "It applies on \(matchText(profile).lowercased()); this Mac is on a different network.")
+                        Notice(tone: .info, title: "Not active", message: "It applies on \(matchText(profile)); this Mac is on a different network.")
                     case .active:
                         EmptyView()
                     }
@@ -318,6 +328,9 @@ struct NetworkProfilesView: View {
         } else {
             list.append(Outcome(id: "proxy", kind: "Proxy", setting: "No proxy change", result: nil))
         }
+        list.append(Outcome(id: "firewall", kind: "Firewall",
+                            setting: profile.enableFirewall ? "Turn the macOS firewall on" : "No firewall change",
+                            result: profile.enableFirewall ? applied() : nil))
         return list
     }
 
@@ -339,6 +352,7 @@ struct NetworkProfilesView: View {
         if !profile.tunnelActions.isEmpty { chips.append("Tunnel") }
         if profile.shortcutName != nil { chips.append("Shortcut") }
         if profile.proxy != nil { chips.append("Proxy") }
+        if profile.enableFirewall { chips.append("Firewall") }
         return chips.isEmpty ? "No actions" : chips.joined(separator: " · ")
     }
 }
@@ -373,6 +387,7 @@ enum NetworkProfileText {
             case .manual: actions.append("set a manual proxy")
             }
         }
+        if profile.enableFirewall { actions.append("turn the macOS firewall on") }
         if let shortcut = profile.shortcutName { actions.append("run the Shortcut “\(shortcut)”") }
         return actions
     }
@@ -539,6 +554,10 @@ struct NetworkProfileEditor: View {
                 }
 
                 Section("When it applies") {
+                    if draft.enableFirewall && draft.match.interface == .wifi && lines(ssids).isEmpty {
+                        Text("With no network named it applies to every Wi-Fi, yours too: keep the profiles for your own networks above this one.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Picker("Network", selection: $draft.match.interface) {
                         ForEach(AutoConnectInterface.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
@@ -574,6 +593,11 @@ struct NetworkProfileEditor: View {
                     }
                     if let servers = dnsServers, !servers.isEmpty {
                         dnsTest(servers)
+                    }
+                    Toggle("Turn the macOS firewall on", isOn: $draft.enableFirewall)
+                    if draft.enableFirewall {
+                        Text("Only if it is off, and turned off again when the profile ends. A firewall you had on is left as it is. Needs an administrator.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     TextField("Shortcut to run (optional)", text: $shortcut)
                     Picker("Proxy", selection: $proxyChoice) {

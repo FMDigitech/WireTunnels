@@ -211,6 +211,33 @@ struct Notice: View {
     }
 }
 
+/// A small "i" next to a label: a click opens a short explanation and, when there is one, a link
+/// to the guide on the website.
+struct InfoButton: View {
+    let title: String
+    let text: String
+    var guide: URL?
+    @State private var shown = false
+
+    var body: some View {
+        Button { shown.toggle() } label: {
+            Image(systemName: "info.circle").foregroundStyle(.secondary)
+        }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel("About \(title)")
+        .popover(isPresented: $shown, arrowEdge: .trailing) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).font(.headline)
+                Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                if let guide { Link("Read the guide", destination: guide).font(.callout) }
+            }
+            .padding(14)
+            .frame(width: 320, alignment: .leading)
+        }
+    }
+}
+
 // MARK: - Layout
 
 /// A white (surface) panel with a thin border and 12 pt corners that floats on the grey page.

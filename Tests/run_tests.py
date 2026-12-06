@@ -41,6 +41,10 @@ def main():
         run_suite(directory, 'handshake-health', ['WireTunnels/Models/HandshakeHealth.swift', 'Tests/HandshakeHealthTests.swift'])
         run_suite(directory, 'proxy-settings', ['Shared/ProxySettings.swift', 'Tests/ProxySettingsTests.swift'])
         run_suite(directory, 'mesh-vpn', ['WireTunnels/Models/MeshVPN.swift', 'Tests/MeshVPNTests.swift'])
+        server_models = sorted(str(p.relative_to(ROOT)) for p in (ROOT / 'WireTunnels/Models').glob('Server*.swift'))
+        run_suite(directory, 'server-setup', [*server_models, 'WireTunnels/Services/ServerSSH.swift',
+                  'Tests/ServerSetupTests.swift'], args=[ROOT])
+        subprocess.run(['python3', str(ROOT / 'Tests/test_server_scripts.py')], check=True)
         runner = (ROOT / 'WireTunnels/Services/MeshVPNService.swift').read_text()
         runner_fixture = directory / 'MeshVPNRunnerFixture.swift'
         runner_fixture.write_text('import Foundation\n' + runner[:runner.index('@MainActor')])
@@ -49,6 +53,8 @@ def main():
         run_suite(directory, 'ipv6-service',['WireTunnelsHelper/IPv6ServiceRegistrar.swift',
                   'Tests/IPv6ServiceRegistrarTests.swift'])
         run_suite(directory, 'kill-switch-rules', ['Shared/KillSwitchEntry.swift', 'Tests/KillSwitchRulesTests.swift'])
+        run_suite(directory, 'kill-switch-store', ['Shared/KillSwitchEntry.swift',
+                  'WireTunnelsHelper/KillSwitchStore.swift', 'Tests/KillSwitchStoreTests.swift'])
         subprocess.run(['bash', str(ROOT / 'Tests/test_inventory_routing.sh')], check=True)
         subprocess.run(['python3', '-m', 'unittest', 'discover', '-s', 'Tests', '-p', 'test_server_ips.py'],
                        cwd=ROOT, env={**os.environ, 'PYTHONPATH': str(ROOT)}, check=True)
@@ -84,7 +90,37 @@ def main():
         run_suite(directory, 'readiness', ['WireTunnels/Models/WireGuardRuntimeStatus.swift',
                   'WireTunnels/Models/WireGuardEnvironment.swift', 'WireTunnels/Models/TunnelConnectionReadiness.swift',
                   'Tests/TunnelConnectionReadinessTests.swift'])
+        run_suite(directory, 'tunnel-recovery', ['WireTunnels/Models/HandshakeHealth.swift', 'WireTunnels/Models/TunnelRecovery.swift',
+                  'Tests/TunnelRecoveryTests.swift'])
+        run_suite(directory, 'hop-chain', ['WireTunnels/Models/HopChain.swift',
+                  'WireTunnels/Services/WireGuardConfigParser.swift', 'Tests/HopChainTests.swift'])
+        run_suite(directory, 'network-checkup', ['WireTunnels/Models/NetworkCheckup.swift', 'Tests/NetworkCheckupTests.swift'])
+        run_suite(directory, 'machines', ['WireTunnels/Models/Machines.swift', 'Tests/MachinesTests.swift'])
+        run_suite(directory, 'profile-firewall', ['WireTunnelsHelper/CommandRunner.swift',
+                  'WireTunnelsHelper/FirewallProfileService.swift', 'Tests/FirewallProfileTests.swift'])
+        profiles = (ROOT / 'WireTunnels/Services/NetworkProfileManager.swift').read_text()
+        quit_start = profiles.index('    func releaseOnQuit()')
+        sync_start = profiles.index('    /// The helper turns the firewall on only')
+        sync_end = profiles.index('    /// Empties the system DNS cache, for the Flush button.')
+        network_start = profiles.index('    private func syncProxy(')
+        network_end = profiles.index('    /// Measures the servers a profile just applied.')
+        release_fixture = directory / 'ProfileReleaseSyncFixture.swift'
+        release_fixture.write_text((ROOT / 'Tests/ProfileReleaseSyncTests.swift').read_text()
+            .replace('    // PRODUCTION_SYNC_PROXY_AND_DNS', profiles[network_start:network_end].replace('private func', 'func'))
+            .replace('    // PRODUCTION_RELEASE_ON_QUIT', profiles[quit_start:sync_start])
+            .replace('    // PRODUCTION_SYNC_FIREWALL', profiles[sync_start:sync_end].replace('private func', 'func')))
+        run_suite(directory, 'profile-release-sync', ['Shared/ProxySettings.swift', str(release_fixture)],
+                  flags=['-parse-as-library'])
+        run_suite(directory, 'encrypted-dns', ['WireTunnels/Models/AutoConnectRule.swift',
+                  'WireTunnels/Models/IPSubnet.swift', 'WireTunnels/Services/AutoConnectNetworkMatcher.swift',
+                  'WireTunnels/Models/NetworkProfile.swift', 'Shared/ProxySettings.swift',
+                  'WireTunnels/Models/EncryptedDNSProfile.swift', 'Tests/EncryptedDNSProfileTests.swift'])
+        run_suite(directory, 'network-facts', ['WireTunnels/Models/NetworkFacts.swift', 'Tests/NetworkFactsTests.swift'])
+        run_suite(directory, 'listening-ports', ['Shared/ListeningPorts.swift', 'Tests/ListeningPortsTests.swift'])
+        run_suite(directory, 'docker-containers', ['Shared/ListeningPorts.swift', 'WireTunnels/Models/DockerContainers.swift',
+                  'Tests/DockerContainersTests.swift'])
         run_suite(directory, 'connection-feedback', ['WireTunnels/Models/TunnelConnectionFeedback.swift', 'Tests/TunnelConnectionFeedbackTests.swift'])
+        run_suite(directory, 'managed-kill-switch', ['WireTunnels/Models/ManagedKillSwitchPlan.swift', 'Tests/ManagedKillSwitchPlanTests.swift'])
         run_suite(directory, 'awake-timeout', ['WireTunnels/Services/AwakeTimeout.swift', 'Tests/AwakeTimeoutTests.swift'])
         run_suite(directory, 'menu-dismissal', ['WireTunnels/Services/MenuBarDismissalController.swift', 'Tests/MenuBarDismissalTests.swift'])
         run_suite(directory, 'matching', [status_model, 'Tests/TunnelMatchingTests.swift'])

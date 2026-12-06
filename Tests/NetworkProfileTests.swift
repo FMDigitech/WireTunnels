@@ -83,6 +83,10 @@ struct NetworkProfileTests {
         let proxyRoundTrip = try JSONDecoder().decode(NetworkProfile.self, from: JSONEncoder().encode(withProxy))
         expect(proxyRoundTrip.proxy == proxy, "a profile's proxy must survive a JSON round trip")
         expect(minimal.proxy == nil, "a profile saved before proxies existed must leave the proxy alone")
+        expect(!minimal.enableFirewall, "a profile saved before the firewall option must leave the firewall alone")
+        let guarded = try JSONDecoder().decode(NetworkProfile.self, from: JSONEncoder().encode(
+            NetworkProfile(name: "Public", enableFirewall: true)))
+        expect(guarded.enableFirewall, "the firewall option must survive a JSON round trip")
 
         print("PASS: network profiles match in list order, validate DNS servers and survive a JSON round trip")
     }

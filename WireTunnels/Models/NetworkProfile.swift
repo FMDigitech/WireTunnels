@@ -47,11 +47,13 @@ struct NetworkProfile: Codable, Equatable, Hashable, Identifiable {
     var tunnelActions: [ProfileTunnelAction] = []
     /// The proxy to set on the primary network service. nil leaves the system's proxy alone.
     var proxy: ProxySettings? = nil
+    /// Turn the macOS firewall on while the profile is active.
+    var enableFirewall = false
 
     init(id: UUID = UUID(), name: String, isEnabled: Bool = true,
          match: AutoConnectNetworkMatch = AutoConnectNetworkMatch(enabled: true, interface: .wifi),
          dnsServers: [String] = [], shortcutName: String? = nil, tunnelActions: [ProfileTunnelAction] = [],
-         proxy: ProxySettings? = nil) {
+         proxy: ProxySettings? = nil, enableFirewall: Bool = false) {
         self.id = id
         self.name = name
         self.isEnabled = isEnabled
@@ -60,9 +62,10 @@ struct NetworkProfile: Codable, Equatable, Hashable, Identifiable {
         self.shortcutName = shortcutName
         self.tunnelActions = tunnelActions
         self.proxy = proxy
+        self.enableFirewall = enableFirewall
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, isEnabled, match, dnsServers, shortcutName, tunnelActions, proxy }
+    private enum CodingKeys: String, CodingKey { case id, name, isEnabled, match, dnsServers, shortcutName, tunnelActions, proxy, enableFirewall }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -75,6 +78,14 @@ struct NetworkProfile: Codable, Equatable, Hashable, Identifiable {
         shortcutName = try container.decodeIfPresent(String.self, forKey: .shortcutName)
         tunnelActions = try container.decodeIfPresent([ProfileTunnelAction].self, forKey: .tunnelActions) ?? []
         proxy = try container.decodeIfPresent(ProxySettings.self, forKey: .proxy)
+        enableFirewall = try container.decodeIfPresent(Bool.self, forKey: .enableFirewall) ?? false
+    }
+
+    /// Starting point for networks you do not control: a DNS that blocks known malicious names, and
+    /// the firewall. It matches every Wi-Fi, so profiles for your own networks must come above it.
+    static var publicWiFi: NetworkProfile {
+        NetworkProfile(name: "Public Wi-Fi",
+                       dnsServers: DNSPreset.all.first { $0.id == "quad9" }?.servers ?? [], enableFirewall: true)
     }
 
     /// DNS server addresses from text separated by commas or spaces, or nil when any entry is not an

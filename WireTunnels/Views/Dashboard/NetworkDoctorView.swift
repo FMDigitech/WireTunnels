@@ -52,6 +52,7 @@ struct NetworkDoctorView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                CheckupSection(manager: tunnelManager.checkup)
                 banner
                 if doctor.lastScan != nil {
                     if !findings.isEmpty {
@@ -66,7 +67,7 @@ struct NetworkDoctorView: View {
                     }
                 }
                 probesBlock
-                Text("The scan only reads this Mac's route table, DNS settings and running apps. It sends no traffic and changes nothing, so it cannot show your public IP address.")
+                Text("The conflict scan below only reads this Mac's route table, DNS settings and running apps. It sends no traffic and changes nothing.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding()

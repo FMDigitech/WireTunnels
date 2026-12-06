@@ -29,7 +29,7 @@ struct TunnelListView: View {
             }
             let warnedSet = Set(warnedNames)
             return tunnelManager.tunnels.filter { warnedSet.contains($0.name) }
-        case .multiHop, .profiles, .doctor, .mesh, .devTools, .settings, .log:
+        case .multiHop, .profiles, .doctor, .server, .mesh, .devTools, .ports, .thisNetwork, .machines, .settings, .log:
             return []
         }
     }
@@ -130,7 +130,7 @@ struct TunnelListView: View {
         case .shared:    return "No Shared Tunnels"
         case .favorites: return "No Favorites"
         case .warnings:  return "No Warnings"
-        case .multiHop, .profiles, .doctor, .mesh, .devTools, .settings, .log: return ""
+        case .multiHop, .profiles, .doctor, .server, .mesh, .devTools, .ports, .thisNetwork, .machines, .settings, .log: return ""
         }
     }
 
@@ -146,7 +146,7 @@ struct TunnelListView: View {
             return "Star a tunnel to mark it as a favorite."
         case .warnings:
             return "Your configuration looks good — no issues detected."
-        case .multiHop, .profiles, .doctor, .mesh, .devTools, .settings, .log:
+        case .multiHop, .profiles, .doctor, .server, .mesh, .devTools, .ports, .thisNetwork, .machines, .settings, .log:
             return ""
         }
     }
@@ -158,7 +158,7 @@ struct TunnelListView: View {
         case .shared:    return "person.2"
         case .favorites: return "star"
         case .warnings:  return "checkmark.shield"
-        case .multiHop, .profiles, .doctor, .mesh, .devTools, .settings, .log: return "gear"
+        case .multiHop, .profiles, .doctor, .server, .mesh, .devTools, .ports, .thisNetwork, .machines, .settings, .log: return "gear"
         }
     }
 
@@ -236,7 +236,7 @@ struct TunnelListView: View {
             return "\(count) favorite\(count == 1 ? "" : "s")"
         case .warnings:
             return "\(count) tunnel\(count == 1 ? "" : "s") affected"
-        case .multiHop, .profiles, .doctor, .mesh, .devTools, .settings, .log:
+        case .multiHop, .profiles, .doctor, .server, .mesh, .devTools, .ports, .thisNetwork, .machines, .settings, .log:
             return ""
         }
     }

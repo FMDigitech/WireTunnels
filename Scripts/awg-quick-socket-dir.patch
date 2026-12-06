@@ -19,6 +19,11 @@
  	[[ $diff -ge 2 || $diff -le -2 ]] && return 1
  	REAL_INTERFACE="$interface"
  	echo "[+] Interface for $INTERFACE is $REAL_INTERFACE" >&2
+@@ -133,3 +136,3 @@
+ # holds the claim must leave that name's routes and loop guard alone.
+-RUNTIME_DIR="/var/run/wireguard"
++RUNTIME_DIR="/var/run/amneziawg"
+ TUNNEL_CLAIM=""
 @@ -155,8 +158,8 @@
  }
  

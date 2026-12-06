@@ -18,7 +18,7 @@ grep -q 'func handleSystemWake() async' "$MANAGER" ||
     { echo "TunnelManager must expose a dedicated system-wake handler" >&2; exit 1; }
 grep -q 'guard !isShuttingDown, !isLoading, !needsSetup else { return }' "$MANAGER" ||
     { echo "System wake handling must wait until launch setup is complete" >&2; exit 1; }
-grep -q 'func reconnectAfterWake(_ tunnel: Tunnel) async' "$MANAGER" ||
+grep -q 'func reconnectAfterWake(_ tunnel: Tunnel, cause: RestartCause = .system) async' "$MANAGER" ||
     { echo "TunnelManager must restart each active tunnel's interface on wake" >&2; exit 1; }
 grep -q 'guard !connectingTunnels.contains(liveTunnel.id), !disconnectingTunnels.contains(liveTunnel.id) else' "$MANAGER" ||
     { echo "Wake reconnect must reuse the connectingTunnels race guard" >&2; exit 1; }

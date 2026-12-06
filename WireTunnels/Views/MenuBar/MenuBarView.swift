@@ -121,6 +121,7 @@ struct MenuBarView: View {
                             samples: tunnelManager.trafficHistory[tunnel.id] ?? [],
                             isBusy: isBusy(tunnel),
                             leaks: leaks,
+                            reconnectAction: reconnectAction(for: tunnel),
                             detailAction: { openDashboard(tunnelID: tunnel.id) }
                         ) {
                             Task { await tunnelManager.disconnectTunnel(tunnel) }
@@ -131,6 +132,7 @@ struct MenuBarView: View {
                             isActive: true,
                             isBusy: isBusy(tunnel),
                             leaks: leaks,
+                            reconnectAction: reconnectAction(for: tunnel),
                             detailAction: { openDashboard(tunnelID: tunnel.id) }
                         ) {
                             Task { await tunnelManager.disconnectTunnel(tunnel) }
@@ -170,6 +172,15 @@ struct MenuBarView: View {
                     .padding(.vertical, 2)
             }
 
+            if !tunnelManager.hopChains.isEmpty {
+                SectionHeader(title: "Multi-Hop")
+                ForEach(tunnelManager.hopChains) { chain in
+                    chainRow(chain)
+                }
+                Divider()
+                    .padding(.vertical, 2)
+            }
+
             // Empty state
             if tunnelManager.tunnels.isEmpty {
                 Text("No tunnels configured")
@@ -201,6 +212,13 @@ struct MenuBarView: View {
             Divider()
                 .padding(.vertical, 2)
 
+            ThisNetworkMenuSection(manager: tunnelManager.network,
+                                   activeTunnelNames: activeTunnels.map(\.name),
+                                   profileName: tunnelManager.activeNetworkProfileName)
+
+            Divider()
+                .padding(.vertical, 2)
+
             // Navigation actions
             MenuActionButton(label: "Open Dashboard", systemImage: "gauge.with.dots.needle.33percent") {
                 openDashboard()
@@ -210,6 +228,12 @@ struct MenuBarView: View {
                 MenuBarDismissalController.performNavigation {
                     NSApp.activate(ignoringOtherApps: true)
                     openSettings()
+                }
+            }
+
+            MenuActionButton(label: "Report a Problem", systemImage: "ladybug") {
+                MenuBarDismissalController.performNavigation {
+                    NSWorkspace.shared.open(FeedbackReport.url(.problem))
                 }
             }
 
@@ -243,6 +267,48 @@ struct MenuBarView: View {
         } message: {
             Text(tunnelManager.errorMessage ?? "")
         }
+    }
+
+    private func reconnectAction(for tunnel: Tunnel) -> (() -> Void)? {
+        guard tunnelManager.canReconnect(tunnel) else { return nil }
+        return { Task { await tunnelManager.reconnectTunnel(tunnel) } }
+    }
+
+    private func chainRow(_ chain: HopChain) -> some View {
+        let name: (UUID) -> String = { id in tunnelManager.tunnels.first { $0.id == id }?.name ?? "Missing tunnel" }
+        let title = "\(name(chain.hopTunnelID)) → \(name(chain.exitTunnelID))"
+        let active = tunnelManager.isChainActive(chain)
+        return HStack(spacing: 8) {
+            Circle()
+                .fill(active ? Color.green : Color.secondary)
+                .frame(width: 8, height: 8)
+            Text(title)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+            Toggle(isOn: Binding(
+                get: { active },
+                set: { on in
+                    guard on != active else { return }
+                    Task {
+                        if on {
+                            await tunnelManager.connectHopChain(chain)
+                        } else {
+                            await tunnelManager.disconnectHopChain(chain)
+                        }
+                    }
+                }
+            )) {
+                Text("Connection")
+            }
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(tunnelManager.isChainBusy(chain) || (!active && !tunnelManager.canConnectTunnels))
+            .accessibilityLabel("Connection for chain \(title)")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
     }
 
     private var managerErrorBinding: Binding<Bool> {
@@ -340,6 +406,64 @@ private struct IPFamilyLeakNotice: View {
     }
 }
 
+/// Collapsed it is one line, so the menu stays short; the router is pinged only when opened.
+private struct ThisNetworkMenuSection: View {
+    @ObservedObject var manager: NetworkHistoryManager
+    let activeTunnelNames: [String]
+    let profileName: String?
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let lost = manager.lostVPN {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.open").foregroundStyle(.red)
+                    Text("\(lost.title) at \(Format.clock(lost.time))").font(.caption)
+                    Spacer()
+                    Button("Dismiss") { manager.dismissLostVPN() }.buttonStyle(.borderless).font(.caption)
+                }
+            }
+            DisclosureGroup(isExpanded: $isExpanded) {
+                if let facts = manager.facts {
+                    VStack(alignment: .leading, spacing: 2) {
+                        line("This Mac", facts.address ?? "No address")
+                        line("Router", (facts.router ?? "None") + (manager.routerCheck.map { " · \($0.text)" } ?? ""))
+                        line("DNS", facts.dnsServers.isEmpty ? "None" : facts.dnsServers.joined(separator: ", "))
+                        line("VPN", vpnNames(facts))
+                        if let profileName { line("Profile", profileName) }
+                    }
+                    .padding(.top, 2)
+                }
+            } label: {
+                Text("This Network: \(manager.facts?.networkName ?? "reading…")")
+                    .font(.callout)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .onChange(of: isExpanded) { _, opened in
+            guard opened else { return }
+            manager.sample()
+            Task { await manager.checkRouter() }
+        }
+    }
+
+    private func vpnNames(_ facts: NetworkFacts) -> String {
+        let names = activeTunnelNames + facts.externalVPNs.map { "\($0.interface) (not WireTunnels)" }
+        return names.isEmpty ? "None" : names.joined(separator: ", ")
+    }
+
+    private func line(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(title).foregroundStyle(.secondary).frame(width: 62, alignment: .leading)
+            Text(value).lineLimit(2).truncationMode(.middle)
+            Spacer(minLength: 0)
+        }
+        .font(.caption)
+    }
+}
+
 private struct SectionHeader: View {
     let title: String
 
@@ -359,6 +483,7 @@ private struct TunnelMenuRow: View {
     var canConnect = true
     let isBusy: Bool
     var leaks: [IPFamilyLeak] = []
+    var reconnectAction: (() -> Void)? = nil
     let detailAction: () -> Void
     let action: () -> Void
 
@@ -375,6 +500,16 @@ private struct TunnelMenuRow: View {
                     .truncationMode(.middle)
 
                 Spacer()
+
+                if let reconnectAction {
+                    Button(action: reconnectAction) {
+                        Label("Reconnect", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Reconnect \(tunnel.name)")
+                    .accessibilityLabel("Reconnect \(tunnel.name)")
+                }
 
                 Button(action: detailAction) {
                     Label("Open Details", systemImage: "info.circle")
@@ -424,6 +559,7 @@ private struct TunnelMenuRowWithChart: View {
     let samples: [TrafficSample]
     let isBusy: Bool
     var leaks: [IPFamilyLeak] = []
+    var reconnectAction: (() -> Void)? = nil
     let detailAction: () -> Void
     let action: () -> Void
 
@@ -439,6 +575,16 @@ private struct TunnelMenuRowWithChart: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer()
+                if let reconnectAction {
+                    Button(action: reconnectAction) {
+                        Label("Reconnect", systemImage: "arrow.clockwise")
+                            .labelStyle(.iconOnly)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Reconnect \(tunnel.name)")
+                    .accessibilityLabel("Reconnect \(tunnel.name)")
+                }
+
                 Button(action: detailAction) {
                     Label("Open Details", systemImage: "info.circle")
                         .labelStyle(.iconOnly)

@@ -2,6 +2,72 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
+## 1.2.0 — released 2026-12-06
+
+This is a large update. If something does not work, or you have an idea, please tell us: **Settings › About › Report a problem / Suggest an idea** opens a GitHub issue already filled in (see "Help us" below), and pull requests are welcome.
+
+### Help us
+- **Report a problem** and **Suggest an idea** (Settings › About, and the menu bar) open a new GitHub issue in your browser with only the app version, macOS version and Mac type filled in. WireTunnels sends nothing by itself: you read the issue and send it with your own GitHub account. The invitation to star the project on GitHub is shown once after you have connected three times over three days, and it replaces the old roadmap poll.
+
+### Server on this Mac
+- **This Mac** is a new place to run a WireTunnels server: with Docker Desktop, with no other machine and no SSH. The server runs in `~/.wiretunnels-server`; this Mac's own tunnel reaches only the VPN subnet (no DNS, endpoint 127.0.0.1). Other devices join as with any server. The server only runs while this Mac is awake and Docker is running.
+- `wtd` computes the TCP checksums itself on Docker Desktop's kernel (`linuxkit`), where they were left incomplete and TCP stalled.
+- Forgetting or uninstalling a server whose tunnel is part of a multi-hop chain now removes the tunnel and the chain; before, the tunnel stayed up and the chain was orphaned.
+- Not tried yet on this Mac: sleep and restart, access from outside your network, and a phone.
+
+### Server (security fixes)
+- **The dedicated user could become root.** `wtctl` checked image names line by line; it now checks the whole value, and the API path too. `wtctl` is version 5: on servers set up with the dedicated user, **create the user again** from the Server assistant with an administrator's login. The app warns until you do.
+- Creating the dedicated user again no longer touches files in its home as root.
+- Restoring a recovery kit no longer makes the staged store key and backup readable by other users of the server.
+- **The recovery kit now holds the networks' keys.** Kits made before held the database and its key only, so the networks could not come back up on a new server: **make a new kit**. The app refuses the old ones. `wtd` checks the whole kit before it changes anything, and keeps the replaced database and key. After a restore the new server publishes the network's UDP port, and an address that was the lost server's own is replaced with the new one.
+- **Only signed `wtd` images are installed.** The server now verifies the cosign signature before installing or updating, and runs the image by digest. It must reach the registry and Sigstore. Test images (`wtd-dev`) are accepted only where root allowed them (`Server/README.md`, Signatures).
+- `wtd`: an administrator adding a device to an existing person no longer receives the right to remove the person's other devices; a person's new device keeps their restrictions and cannot go around an owner's suspension; people have a limit of 10 devices and 10 additions a day; refused requests can no longer fill the audit log (which now pages with `before=`); a request open during a token revocation is refused; a client that disconnects no longer closes the management API. Store schema 8.
+
+### Server (app)
+- An answer link is accepted only if every field has the form `wtd` gives it, so it cannot add lines or a second peer to the configuration, and a member's token is sent only to a private address. The Join window now shows what is routed and which DNS is set before **Connect**.
+- The server's access token leaves this Mac only through that server's own tunnel, never over the physical network or through a proxy.
+
+### Ports & Containers
+- New screen under Troubleshooting. **Ports:** what waits for connections on this Mac, with process, PID, path, whether it is open to the network or to this Mac only, and whether the macOS firewall is on. Your processes can be quit (and forced only if they stay). Administrators can include macOS and other users; ending one of those needs administrator authorization (macOS may remember it for a few minutes). Processes macOS cannot run without, VPN tunnels and Docker's own proxy cannot be ended from here.
+- **Containers:** when Docker is present, its containers with image, state, published ports, CPU and memory; start, stop, restart and the last 200 log lines. The helper protocol revision changed, so the helper is replaced.
+
+### This Network
+- New screen under Troubleshooting, and a collapsed block in the menu bar: Wi-Fi or Ethernet, address, router (with ping on request), DNS, your tunnels, other VPNs and the active profile.
+- **Network history**, kept on this Mac only: tunnel connections, drops and errors, network, address, DNS and VPN changes. Up to 500 entries; clearable.
+- A VPN outside WireTunnels that disconnects is shown until it comes back or you dismiss it, with a notification when notifications are on.
+
+### Reconnect
+- **Reconnect** button on a connected tunnel, in the dashboard and in the menu bar; a multi-hop chain is restarted as a whole.
+- Multi-hop chains can be turned on and off from the menu bar.
+- Multi-hop: an exit that routes all traffic no longer has its server's route moved to the physical network when the chain connects. On a restart the first hop comes back first, and an exit whose hop or route cannot be restored is disconnected instead of staying up on its own.
+- Optional, off by default (Settings › Monitoring): reconnect a tunnel that stops answering, judged only on WireGuard's handshake and counters, up to three times.
+
+### Network Doctor
+- **Why is the network not working?** Checks the network, router, DNS and Internet, spots sign-in pages, and copies a report. It pings your router and fetches Apple's test page, only when you ask.
+- **Am I protected?** Where IPv4, IPv6 and DNS go, whether the server answers and whether the kill switch is on, read from this Mac without sending anything. An optional public-IP check uses an address you enter; none is built in.
+
+### My Machines
+- New screen: the hosts in `~/.ssh/config` with a check of which are up, open in Terminal, their saved SSH forwards, and Wake-on-LAN once their hardware address has been seen.
+- Devices on the local network, with an optional scan of the local /24 (private networks only), Wake-on-LAN and save for later.
+
+### Network Profiles
+- A profile can turn the macOS firewall on. It is turned off again only if the profile turned it on and it is still on in the same mode; turning it off and on again by hand in the meantime is not detected.
+- **Public Wi-Fi Mode**: a ready-made profile with Quad9 DNS and the firewall, to review before saving.
+- **Encrypted DNS profile**: write a DNS-over-HTTPS or DNS-over-TLS configuration profile (Cloudflare, Quad9, Google or your own server) to install in System Settings, optionally off on chosen Wi-Fi networks. Apple marks this kind of profile deprecated from macOS 27.
+
+### Fixes
+- **An import with more than one `[Peer]` was described wrongly.** The review said the extra peers were not used, but `wg-quick` applies all of them, so a second peer routing `0.0.0.0/0` could take over the tunnel. The warning now says every peer is applied, shows what each extra peer routes and calls out one that routes all traffic. Remove the peers you do not want, or make a tunnel for each.
+- **A kill switch an administrator turns on for a shared tunnel now protects the users already connected.** Their app reloaded the policy and showed the switch on, but loaded no firewall rule until the next reconnect. The app now arms it within about ten seconds, and releases it when it is turned off.
+- **Multi-hop:** an exit behind its hop no longer loops through its own server, and changing the server's settings while a chain is up restarts the chain.
+- **A reconnect could lose the new tunnel's routes.** The route monitor of the tunnel just stopped could still be running when macOS gave its `utun` name to the next one, and then removed that tunnel's routes, endpoint route and loop guard. Each connection now claims its `utun`, and `down` waits for the monitor to finish. New patch: `Scripts/wg-quick-interface-claim.patch`.
+- **The kill switch of one macOS user is no longer removed by another's.** Every user's app rewrote the single PF anchor with its own tunnels only, and cleared it when it started and quit. The helper now remembers each user's entries (until reboot) and loads them all. A kill switch left on by a user whose app did not quit cleanly now stays until that user opens WireTunnels again or the Mac restarts. The helper protocol revision changed, so the helper is replaced.
+- **A profile firewall, DNS or proxy that could not be given back is tried again** at the next network change, instead of being recorded as released.
+- **Starting and stopping tunnels no longer overlap in the helper** (for example a retry after a timeout, or a second macOS user).
+- **A tunnel that drops on its own now sends a notification** (when notifications are on), and so does a failed reconnect after sleep. Before, it only changed the menu bar icon and the log.
+
+### New features
+- **Server** (sidebar). Sets up a WireGuard server (wtd, `Server/`) on your own Linux machine over SSH and connects this Mac to it, step by step and without a terminal. It connects with your SSH keys and asks you to confirm the server's fingerprint the first time. It then checks the machine read-only: system, sudo, Docker, Compose, `/dev/net/tun`, UDP ports and firewall. You choose what your devices can reach: only the server, the home network behind it, the internet through it, and each other. Before installing it shows every step and the compose file. It then installs wtd with Docker Compose in `/opt/wiretunnels-server`, creates the network, an owner token kept in the Keychain and this Mac's device (the private key is made on the Mac), imports the tunnel and connects. A failed installation can be removed from the same screen. If sudo asks for a password, it is kept in memory for the installation only. If this Mac has no SSH key, WireTunnels makes one (`~/.ssh/wiretunnels_ed25519`, also usable from Terminal). If the server does not know the key yet, you add it once with the server password (used for that login only, never saved) or by pasting the public key in your provider's console. Linux only for now.
+
 ## 1.1.0 — released 2026-11-16
 
 ### New features

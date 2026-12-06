@@ -62,6 +62,14 @@ struct TunnelConnectionFeedback {
         issues[id] = "Connection lost"
     }
 
+    /// A tunnel is missing from the status. True when nobody asked for that: it was up and idle
+    /// before the status was requested, and no operation has started on it since.
+    mutating func vanished(_ id: UUID, wasSettled: Bool, isBusy: Bool) -> Bool {
+        guard !isBusy else { return false }
+        lost(id)
+        return wasSettled
+    }
+
     /// The caller logs every failure, but only user actions produce an alert.
     @discardableResult
     mutating func failed(_ id: UUID, message: String, automatic: Bool) -> String? {

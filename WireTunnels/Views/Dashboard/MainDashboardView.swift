@@ -29,6 +29,9 @@ struct MainDashboardView: View {
             }
         }
         .environmentObject(tunnelManager.monitor)
+        .onReceive(ServerLinkInbox.shared.$request.merge(with: ServerLinkInbox.shared.$answer).compactMap { $0 }) { _ in
+            dashboardNavigation.requestSidebar(.server)
+        }
         .onReceive(dashboardNavigation.$requestedSidebar.compactMap { $0 }) { item in
             selection = item
             dashboardNavigation.consumeSidebarRequest()
@@ -195,11 +198,22 @@ struct MainDashboardView: View {
         case .doctor:
             NetworkDoctorView(doctor: tunnelManager.networkDoctor)
                 .environmentObject(tunnelManager)
+        case .server:
+            ServerSetupView()
+                .environmentObject(tunnelManager)
         case .mesh:
             MeshVPNView(manager: tunnelManager.meshVPNs)
                 .environmentObject(tunnelManager)
         case .devTools:
             DevToolsView(manager: tunnelManager.devTools)
+        case .thisNetwork:
+            ThisNetworkView(manager: tunnelManager.network)
+                .environmentObject(tunnelManager)
+        case .machines:
+            MachinesView(manager: tunnelManager.machines, devTools: tunnelManager.devTools)
+        case .ports:
+            PortsView(manager: tunnelManager.ports)
+                .environmentObject(tunnelManager)
         case .warnings:
             WarningsView()
                 .environmentObject(tunnelManager)
@@ -240,23 +254,71 @@ private struct SidebarView: View {
     @Binding var selectedTunnel: Tunnel?
 
     var body: some View {
-        List(SidebarItem.allCases, id: \.self, selection: $selection) { item in
-            Label {
-                HStack {
-                    Text(item.rawValue)
-                    Spacer()
-                    badgeView(for: item)
+        List(selection: $selection) {
+            ForEach(SidebarGroup.listGroups, id: \.self) { group in
+                Section {
+                    ForEach(group.items, id: \.self) { item in
+                        row(for: item)
+                            .tag(item)
+                    }
+                } header: {
+                    Text(group.rawValue)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, group == SidebarGroup.listGroups.first ? 2 : 10)
+                        .padding(.bottom, 2)
                 }
-            } icon: {
-                Image(systemName: item.systemImage)
-                    .foregroundStyle(iconColor(for: item))
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            footer
+        }
         .navigationTitle("WireTunnels")
         .onChange(of: selection) { _, _ in
             selectedTunnel = nil
         }
+    }
+
+    private func row(for item: SidebarItem) -> some View {
+        Label {
+            HStack {
+                Text(item.rawValue)
+                Spacer()
+                badgeView(for: item)
+            }
+        } icon: {
+            Image(systemName: item.systemImage)
+                .foregroundStyle(iconColor(for: item))
+        }
+        .padding(.vertical, 3)
+    }
+
+    /// Settings, pinned under the list so it stays at the bottom of the sidebar.
+    private var footer: some View {
+        VStack(spacing: 0) {
+            Divider()
+            ForEach(SidebarGroup.footer.items, id: \.self) { item in
+                Button {
+                    selection = item
+                } label: {
+                    Label(item.rawValue, systemImage: item.systemImage)
+                        .labelStyle(SidebarFooterLabelStyle(color: iconColor(for: item)))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 7)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selection == item ? Color.accentColor.opacity(0.18) : Color.clear)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+        }
+        .background(.bar)
     }
 
     @ViewBuilder
@@ -315,8 +377,12 @@ private struct SidebarView: View {
         case .multiHop:  return .indigo
         case .profiles:  return .teal
         case .doctor:    return .mint
+        case .server:    return .pink
         case .mesh:      return .cyan
         case .devTools:  return .brown
+        case .ports:     return .purple
+        case .thisNetwork: return .blue
+        case .machines:  return .green
         case .warnings:  return .orange
         case .settings:  return .gray
         case .log:       return .blue
@@ -325,3 +391,16 @@ private struct SidebarView: View {
     }
 }
 
+
+private struct SidebarFooterLabelStyle: LabelStyle {
+    let color: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.icon
+                .foregroundStyle(color)
+                .frame(width: 18)
+            configuration.title
+        }
+    }
+}

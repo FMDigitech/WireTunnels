@@ -1,0 +1,148 @@
+#!/bin/sh
+# Copyright (C) the wtd authors (see AUTHORS)
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# wtctl: the only command the dedicated "wiretunnels" user may run as root (sudoers, no
+# password). Fixed actions with validated arguments. compose.yaml and wtd-update.sh are copied
+# from root-owned files next to this script and never taken from the caller: a compose file of
+# the caller's choice could mount the host's disk, which would make this user root. A new image
+# is written to .env only after wtd-verify.sh (same directory) checked its signature.
+#
+#   wtctl version | prepare | write-compose | write-update | write-env <image> <port>
+#   wtctl firewall-open <port> | firewall-close <port> | pull | up | health | status
+#   wtctl api <GET|POST|PATCH|DELETE> </v1/...>   (request body on stdin)
+#   wtctl logs <lines> | restart | image | update <image> | down | remove-dir
+#   wtctl install-docker   (Docker's own repositories, key checked by fingerprint)
+#   wtctl stats   (the container's CPU, memory and network use, start time and restarts)
+#   wtctl export-kit   (stops wtd for a few seconds; prints the recovery kit that the app encrypts:
+#                       store key, verified backup and the networks' keys)
+#   wtctl import-kit   (that kit on stdin: restores it in place of the current data)
+set -eu
+umask 077
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+# The argument checks below use character ranges: they must mean ASCII, whatever the caller set.
+LC_ALL=C
+export LC_ALL
+# docker reads its configuration and plugins under HOME: never the caller's.
+HOME=/root
+export HOME
+unset DOCKER_CONFIG DOCKER_HOST DOCKER_CONTEXT
+LIB=/usr/local/libexec/wiretunnels
+DIR=/opt/wiretunnels-server
+CFG=/etc/wtd/wtd.json
+VERSION=6
+
+die() { echo "wtctl: $*" >&2; exit 64; }
+
+check_port() {
+	case "$1" in '' | *[!0-9]*) die "bad port: $1" ;; esac
+	[ "$1" -ge 1024 ] && [ "$1" -le 65526 ] || die "bad port: $1"
+}
+
+# Only wtd's own images; root may allow more (one extended regex per line) in $LIB/allowed-images.
+check_image() {
+	# grep matches line by line, so first refuse, over the whole value, anything that is not part
+	# of an image reference: a second line would otherwise reach .env unchecked.
+	case "$1" in '' | *[!A-Za-z0-9._:/@-]*) die "bad image" ;; esac
+	printf '%s\n' "$1" | grep -Eqx 'ghcr\.io/fmdigitech/wtd(-dev)?(:[A-Za-z0-9._-]{1,128})?(@sha256:[0-9a-f]{64})?' && return 0
+	[ -f "$LIB/allowed-images" ] && printf '%s\n' "$1" | grep -Eqx -f "$LIB/allowed-images" && return 0
+	die "image not allowed: $1"
+}
+
+in_dir() { cd "$DIR" 2>/dev/null || die "wtd is not installed in $DIR"; }
+
+firewall() { # open|close <first port>; the ten ports of the range
+	last=$(($2 + 9))
+	if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+		if [ "$1" = open ]; then
+			firewall-cmd --permanent --add-port="$2-$last/udp" && firewall-cmd --reload
+		else
+			firewall-cmd --permanent --remove-port="$2-$last/udp" || true
+			firewall-cmd --reload || true
+		fi
+	elif command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet ufw 2>/dev/null; then
+		if [ "$1" = open ]; then ufw allow "$2:$last/udp"; else ufw delete allow "$2:$last/udp" || true; fi
+	fi
+}
+
+action=${1:-}
+[ $# -gt 0 ] && shift
+case "$action" in
+version) echo "$VERSION" ;;
+prepare) install -d -m 0700 "$DIR" ;;
+write-compose) install -m 0600 "$LIB/compose.yaml" "$DIR/compose.yaml" ;;
+write-update)
+	install -m 0700 "$LIB/wtd-verify.sh" "$DIR/wtd-verify.sh"
+	install -m 0700 "$LIB/wtd-update.sh" "$DIR/wtd-update.sh"
+	;;
+write-env)
+	[ $# -eq 2 ] || die "usage: write-env <image> <port>"
+	check_image "$1"
+	check_port "$2"
+	image=$1
+	# A new image needs a valid signature; moving the ports keeps the one in use.
+	if [ ! -f "$DIR/.env" ] || [ "$(sed -n 's/^WTD_IMAGE=//p' "$DIR/.env" | tail -1)" != "$image" ]; then
+		image=$(sh "$LIB/wtd-verify.sh" "$image")
+	fi
+	printf 'COMPOSE_PROJECT_NAME=wiretunnels\nWTD_IMAGE=%s\nWTD_UDP_PORTS=%s-%s\n' "$image" "$2" $(($2 + 9)) >"$DIR/.env"
+	;;
+firewall-open | firewall-close)
+	[ $# -eq 1 ] || die "usage: $action <port>"
+	check_port "$1"
+	firewall "${action#firewall-}" "$1"
+	;;
+pull)
+	in_dir
+	img=$(sed -n 's/^WTD_IMAGE=//p' .env | tail -1)
+	docker image inspect "$img" >/dev/null 2>&1 || docker compose pull --quiet
+	;;
+up) in_dir && docker compose up -d ;;
+health) in_dir && exec docker compose exec -T wtd wtd healthcheck -config "$CFG" ;;
+status) in_dir && exec docker compose ps -a --format '{{.State}}|{{.Status}}|{{.Image}}' wtd ;;
+api)
+	[ $# -eq 2 ] || die "usage: api <method> <path>"
+	case "$1" in GET | POST | PATCH | DELETE) ;; *) die "bad method: $1" ;; esac
+	case "$2" in *[!A-Za-z0-9/_.?=\&-]*) die "bad path" ;; esac
+	printf '%s\n' "$2" | grep -Eqx '/v1/[A-Za-z0-9/_.?=&-]*' || die "bad path: $2"
+	in_dir
+	exec docker compose exec -T wtd wtd api -config "$CFG" "$1" "$2"
+	;;
+logs)
+	[ $# -eq 1 ] || die "usage: logs <lines>"
+	case "$1" in '' | *[!0-9]*) die "bad count: $1" ;; esac
+	in_dir
+	exec docker compose logs --no-color --no-log-prefix --tail "$1" wtd
+	;;
+restart) in_dir && exec docker compose restart wtd ;;
+image) sed -n 's/^WTD_IMAGE=//p' "$DIR/.env" | tail -1 ;;
+update)
+	[ $# -eq 1 ] || die "usage: update <image>"
+	check_image "$1"
+	in_dir
+	# The installed copies may be older than these: wtd-update.sh is what checks the signature.
+	install -m 0700 "$LIB/wtd-verify.sh" wtd-verify.sh
+	install -m 0700 "$LIB/wtd-update.sh" wtd-update.sh
+	exec ./wtd-update.sh "$1"
+	;;
+down) if [ -d "$DIR" ]; then cd "$DIR" && docker compose down -v --remove-orphans || true; fi ;;
+remove-dir) rm -rf "$DIR" ;;
+install-docker) exec sh "$LIB/install-docker.sh" ;;
+stats)
+	in_dir
+	printf 'stats='
+	docker stats --no-stream --format '{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}' wtd
+	printf 'started='
+	docker inspect -f '{{.State.StartedAt}}|{{.RestartCount}}' wtd
+	;;
+export-kit | import-kit)
+	in_dir
+	docker compose stop wtd >/dev/null 2>&1 </dev/null
+	# wtd checks the whole kit itself; on import it reads it from stdin and nothing is staged here.
+	status=0
+	docker compose run --rm -T --no-deps wtd "$action" -config "$CFG" || status=$?
+	docker compose up -d wtd >/dev/null 2>&1 </dev/null
+	[ "$status" -eq 0 ] || die "$action failed; wtd was started again"
+	;;
+*) die "unknown action: $action" ;;
+esac

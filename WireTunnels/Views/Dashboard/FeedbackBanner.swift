@@ -1,21 +1,22 @@
 import SwiftUI
 
-/// Dismissible card at the top of the dashboard that points to GitHub: first the roadmap poll,
-/// later a feedback/star tip. Dismissal is remembered locally; nothing is sent from the app.
+/// Dismissible card at the top of the dashboard that invites the user to star the project on
+/// GitHub once the app has proved useful. Dismissal is remembered locally; nothing is sent.
 struct FeedbackBanner: View {
     @AppStorage("feedbackFirstSeen") private var firstSeen = 0.0
-    @AppStorage("feedbackPollDismissed") private var pollDismissed = false
-    @AppStorage("feedbackTipDismissed") private var tipDismissed = false
+    // A new key for 1.2.0: people who closed the older tip are asked once more.
+    @AppStorage("feedbackStarDismissed") private var starDismissed = false
+    @AppStorage(FeedbackStats.connectionsKey) private var connections = 0
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         Group {
-            if let prompt = FeedbackPrompt.next(
-                pollDismissed: pollDismissed,
-                feedbackDismissed: tipDismissed,
+            if FeedbackPrompt.next(
+                starDismissed: starDismissed,
+                connections: connections,
                 firstSeen: firstSeen == 0 ? Date() : Date(timeIntervalSince1970: firstSeen)
-            ) {
-                card(for: prompt)
+            ) != nil {
+                card
             }
         }
         .onAppear {
@@ -23,38 +24,31 @@ struct FeedbackBanner: View {
         }
     }
 
-    private func card(for prompt: FeedbackPrompt) -> some View {
-        let isPoll = prompt == .poll
-        return VStack(spacing: 0) {
+    private var card: some View {
+        VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: isPoll ? "checklist" : "heart.fill")
+                Image(systemName: "star.fill")
                     .font(.title2)
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(isPoll ? "What should WireTunnels do next?" : "Enjoying WireTunnels?")
+                    Text("Enjoying WireTunnels?")
                         .font(.headline)
-                    Text(isPoll
-                         ? "Vote in a one-minute poll on GitHub. The app sends nothing; the button only opens the page."
-                         : "Leave feedback or a star on GitHub. It helps a lot.")
+                    Text("A star on GitHub helps other people find it. The app sends nothing; the button only opens the page.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(isPoll ? "Vote on GitHub" : "Open GitHub") {
-                    openURL(isPoll ? FeedbackLinks.poll : FeedbackLinks.repository)
-                    dismiss(prompt)
+                Button("Star on GitHub") {
+                    openURL(FeedbackLinks.repository)
+                    starDismissed = true
                 }
                 .buttonStyle(.borderedProminent)
-                Button(isPoll ? "Not now" : "Dismiss") { dismiss(prompt) }
+                Button("Not now") { starDismissed = true }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(.regularMaterial)
             Divider()
         }
-    }
-
-    private func dismiss(_ prompt: FeedbackPrompt) {
-        if prompt == .poll { pollDismissed = true } else { tipDismissed = true }
     }
 }

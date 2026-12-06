@@ -1,0 +1,33 @@
+# Copyright (C) the wtd authors (see AUTHORS)
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# wtd with Docker Compose. The WireTunnels app writes this file and .env during installation;
+# by hand: copy both into a directory of their own, set WTD_IMAGE, then `docker compose up -d`.
+# Updates: ./wtd-update.sh <new image> (backup, update, automatic rollback if unhealthy).
+
+services:
+  wtd:
+    image: ${WTD_IMAGE:?set WTD_IMAGE in .env}
+    container_name: ${WTD_CONTAINER:-wtd}
+    restart: unless-stopped
+    # Only what WireGuard, the routes and nftables need.
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    sysctls:
+      net.ipv4.ip_forward: "1"
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    volumes:
+      - wtd-data:/var/lib/wtd
+    # The UDP ports of the networks. The app gives each network a port inside this range.
+    ports:
+      - "${WTD_UDP_PORTS:-51820-51829}:${WTD_UDP_PORTS:-51820-51829}/udp"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+volumes:
+  wtd-data:
+    # Holds the store, its key and the backups. Back up the key separately (the app offers it):
+    # without the key, the store and every backup are lost.

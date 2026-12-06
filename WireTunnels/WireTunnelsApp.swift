@@ -11,6 +11,16 @@ private class AppDelegate: NSObject, NSApplicationDelegate {
     var tunnelManager: TunnelManager?
     private var terminationPending = false
 
+    /// wiretunnels://join/… and wiretunnels://access/…: the codes of an access request, clicked in
+    /// a chat or a mail. They only fill the Server screen's fields.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in
+            for url in urls where url.scheme == "wiretunnels" { ServerLinkInbox.shared.receive(url) }
+            NotificationCenter.default.post(name: .openDashboardRequested, object: nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         // Clicking the Dock icon when all windows are closed re-opens the dashboard.
         if !hasVisibleWindows {
@@ -69,6 +79,9 @@ struct WireTunnelsApp: App {
         _dashboardNavigation = StateObject(wrappedValue: DashboardNavigation())
         _notchController = StateObject(wrappedValue: NotchController(tunnelManager: manager))
         AppIntentBridge.tunnelManager = manager
+#if WT_DEV_CONTROL
+        DevControl.start()
+#endif
     }
 
     var body: some Scene {

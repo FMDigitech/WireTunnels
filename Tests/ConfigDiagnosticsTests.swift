@@ -54,6 +54,15 @@ struct ConfigDiagnosticsTests {
         let twice = ConfigDiagnostics.read(valid + "\nAllowedIPs = 10.1.0.0/24 # second\n\n[Peer]\nPublicKey = \(key)\nAllowedIPs = 10.2.0.0/24")
         check(twice.diagnostics.contains { $0.message == "AllowedIPs appears twice in [Peer]." }, "repeated key")
         check(twice.diagnostics.contains { $0.message.hasPrefix("Multiple peers found") }, "second peer")
+        check(!twice.diagnostics.contains { $0.message.contains("only the first peer is used") }, "no false claim that extra peers are ignored")
+        check(twice.diagnostics.contains { $0.message.contains("every peer is applied") && $0.hint.contains("10.2.0.0/24") },
+              "an extra peer shows what it routes")
+        // An extra peer that routes everything is called out: it would take over the tunnel.
+        let hijack = ConfigDiagnostics.read(valid + "\n\n[Peer]\nPublicKey = \(key)\nAllowedIPs = 0.0.0.0/0")
+        check(hijack.diagnostics.contains { $0.message.contains("every peer is applied") && $0.hint.contains("routes ALL traffic") },
+              "an extra peer that routes everything is flagged")
+        check(hijack.diagnostics.contains { $0.severity == .warning && $0.message.hasPrefix("Multiple peers found") },
+              "it is a warning, not a hidden note")
         check(ConfigDiagnostics.read(valid.replacingOccurrences(of: "10.0.0.2/24", with: "10.0.0.2/24 # home")).errors.isEmpty, "trailing comment ignored")
 
         // The gutter marks the worst problem of a line and ignores notes.

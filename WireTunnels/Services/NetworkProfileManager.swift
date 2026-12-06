@@ -22,6 +22,8 @@ final class NetworkProfileManager: ObservableObject {
     private var appliedDNS: [String]?
     // nil until the first evaluation: the helper may still hold a proxy from a run that crashed.
     private var appliedProxy: ProxySettings??
+    // nil until the first evaluation: a run that crashed may have left the firewall on.
+    private var appliedFirewall: Bool?
     @Published private(set) var isFlushingDNS = false
     @Published private(set) var dnsFlushMessage: String?
 
@@ -68,17 +70,55 @@ final class NetworkProfileManager: ObservableObject {
         }
         await syncDNS(match?.dnsServers ?? [])
         await syncProxy(match?.proxy)
+        await syncFirewall(match?.enableFirewall == true)
     }
 
     func releaseOnQuit() async {
         if appliedDNS?.isEmpty == false {
-            try? await commandService.releaseProfileDNS()
-            appliedDNS = []
+            do {
+                try await commandService.releaseProfileDNS()
+                appliedDNS = []
+            } catch { log.info("Profile DNS release: \(error.localizedDescription)") }
         }
         // Whatever the journal holds goes back, even if this run never applied a proxy itself.
         if appliedProxy != .some(nil) {
-            try? await commandService.releaseProfileProxy()
-            appliedProxy = .some(nil)
+            do {
+                try await commandService.releaseProfileProxy()
+                appliedProxy = .some(nil)
+            } catch { log.info("Profile proxy release: \(error.localizedDescription)") }
+        }
+        if appliedFirewall != false {
+            do {
+                try await commandService.releaseProfileFirewall()
+                appliedFirewall = false
+            } catch { log.info("Profile firewall release: \(error.localizedDescription)") }
+        }
+    }
+
+    /// The helper turns the firewall on only when it is off, and off again only if it did that.
+    /// It is not forced back on if the user turns it off while the profile is active.
+    private func syncFirewall(_ wanted: Bool) async {
+        guard appliedFirewall != wanted else { return }
+        if !wanted {
+            // Only a profile that asks for the firewall can have left it on.
+            if appliedFirewall == nil, !profiles.contains(where: \.enableFirewall) {
+                appliedFirewall = false
+                return
+            }
+            // Marked as released only when it was, so a failure is retried at the next change.
+            do {
+                try await commandService.releaseProfileFirewall()
+                appliedFirewall = false
+            } catch { log.info("Profile firewall release: \(error.localizedDescription)") }
+            return
+        }
+        do {
+            // The message is left alone: it may explain why this same profile's DNS was given back.
+            try await commandService.applyProfileFirewall()
+            appliedFirewall = true
+        } catch {
+            errorMessage = error.localizedDescription
+            log.warning("Network profile firewall failed: \(error.localizedDescription)")
         }
     }
 
@@ -107,11 +147,18 @@ final class NetworkProfileManager: ObservableObject {
     private func syncProxy(_ wanted: ProxySettings?) async {
         guard let wanted else {
             guard appliedProxy != .some(nil) else { return }
+            // Nobody uses a profile proxy, so a crashed run cannot have left one: skip the helper call.
+            if appliedProxy == nil, !profiles.contains(where: { $0.proxy != nil }) {
+                appliedProxy = .some(nil)
+                return
+            }
             // No profile wants a proxy now. The first time through, a crashed run may have left one:
-            // the helper keeps a journal and only restores when it has one.
-            do { try await commandService.releaseProfileProxy() }
-            catch { log.info("Profile proxy release: \(error.localizedDescription)") }
-            appliedProxy = .some(nil)
+            // the helper keeps a journal and only restores when it has one. Marked as released only
+            // when it was, so a failure is retried at the next change.
+            do {
+                try await commandService.releaseProfileProxy()
+                appliedProxy = .some(nil)
+            } catch { log.info("Profile proxy release: \(error.localizedDescription)") }
             return
         }
         if let problem = wanted.problem {
@@ -139,12 +186,13 @@ final class NetworkProfileManager: ObservableObject {
                 appliedDNS = []
                 return
             }
-            // Standard users cannot release, and have nothing applied: stay quiet.
+            // Standard users cannot release, and have nothing applied: stay quiet. A failure is
+            // retried at the next change.
             do {
                 try await commandService.releaseProfileDNS()
+                appliedDNS = []
                 await flushAfterDNSChange()
             } catch { log.info("Profile DNS release: \(error.localizedDescription)") }
-            appliedDNS = []
             return
         }
         // The helper skips unchanged writes, so only a real change needs the cache emptied.

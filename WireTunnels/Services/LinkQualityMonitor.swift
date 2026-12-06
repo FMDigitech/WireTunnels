@@ -60,6 +60,9 @@ final class LinkQualityMonitor: ObservableObject {
     @Published private(set) var events: [TunnelEvent] = []
     @Published private(set) var lastProbeAt: Date?
 
+    /// Hands every new event to whoever keeps a history across launches.
+    var onEvent: ((TunnelEvent) -> Void)?
+
     private let defaults: UserDefaults
     private var probeTask: Task<Void, Never>?
     private var activeTunnels: () -> [Tunnel] = { [] }
@@ -124,7 +127,9 @@ final class LinkQualityMonitor: ObservableObject {
     }
 
     private func add(_ tunnel: Tunnel, _ kind: TunnelEvent.Kind, _ detail: String) {
-        events.insert(TunnelEvent(time: Date(), tunnelID: tunnel.id, tunnelName: tunnel.name, kind: kind, detail: detail), at: 0)
+        let event = TunnelEvent(time: Date(), tunnelID: tunnel.id, tunnelName: tunnel.name, kind: kind, detail: detail)
+        events.insert(event, at: 0)
+        onEvent?(event)
         if events.count > Self.maxEvents { events.removeLast(events.count - Self.maxEvents) }
     }
 

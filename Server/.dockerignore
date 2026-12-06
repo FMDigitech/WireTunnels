@@ -1,0 +1,9 @@
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!deploy/wtd.json
+!LICENSE
+!AUTHORS
+**/*_test.go

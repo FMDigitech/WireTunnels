@@ -212,9 +212,17 @@ nonisolated enum ConfigDiagnostics {
             }
         }
 
+        // wg-quick applies every [Peer] and installs the routes of all of them, while the rest of
+        // the app (summary, warnings, kill switch) looks at the first one: say so, and show what
+        // each extra peer would route, so nobody agrees to a tunnel they did not read.
         for section in peers.dropFirst() {
-            add(.warning, section.line, "Multiple peers found — only the first peer is used.",
-                "Remove the others, or create a separate tunnel for each.", .note)
+            let routes = list(section["allowedips"]?.value ?? "")
+            let routesEverything = IPFamily.allCases.contains { IPFamilyRouting.routesAll($0, allowedIPs: routes) }
+            let shown = routes.isEmpty ? "no AllowedIPs" : routes.joined(separator: ", ")
+            add(.warning, section.line, "Multiple peers found — every peer is applied when you connect, not only the first.",
+                routesEverything
+                    ? "This peer routes ALL traffic (\(shown)) and would take over the tunnel. Remove it unless you trust it."
+                    : "This peer routes \(shown). Remove the peers you do not want, or create a separate tunnel for each.")
         }
         for (index, section) in peers.enumerated() {
             requiredKey(section, "publickey", "PublicKey", "public")

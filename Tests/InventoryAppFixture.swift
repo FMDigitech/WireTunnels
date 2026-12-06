@@ -84,6 +84,12 @@ final class InventoryHelperFixture: NSObject, WireguardHelperProtocol {
     func applyProfileProxy(settings: Data, reply: @escaping (Bool, String?) -> Void) {
         preconditionFailure("Unexpected helper call: applyProfileProxy")
     }
+    func applyProfileFirewall(reply: @escaping (Bool, String?) -> Void) {
+        preconditionFailure("Unexpected helper call: applyProfileFirewall")
+    }
+    func releaseProfileFirewall(reply: @escaping (Bool, String?) -> Void) {
+        reply(true, nil)
+    }
     func releaseProfileProxy(reply: @escaping (Bool, String?) -> Void) {
         // The app asks once at start, so a proxy left by a crashed run is put back. Nothing to restore here.
         reply(true, nil)
@@ -106,6 +112,8 @@ final class InventoryHelperFixture: NSObject, WireguardHelperProtocol {
             if pauseInventory { pendingReply = reply } else { reply(true, nil) }
         } catch { reply(false, error.localizedDescription) }
     }
+    func listListeningSockets(reply: @escaping (Data?, String?) -> Void) { reply(nil, "unused") }
+    func terminateListeningProcess(request: Data, authorization: Data, reply: @escaping (Bool, String?) -> Void) { reply(false, "unused") }
     func toolStatus(reply: @escaping (Bool, String?) -> Void) {
         preconditionFailure("Unexpected helper call: toolStatus")
     }

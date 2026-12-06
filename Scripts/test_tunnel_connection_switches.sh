@@ -6,23 +6,31 @@ ROW="$ROOT_DIR/WireTunnels/Views/Dashboard/TunnelRowView.swift"
 DETAIL="$ROOT_DIR/WireTunnels/Views/Dashboard/TunnelDetailView.swift"
 MENU="$ROOT_DIR/WireTunnels/Views/MenuBar/MenuBarView.swift"
 
+# Dashboard rows: a switch driven by the shared connection binding.
 grep -q 'Toggle(isOn: connectionBinding)' "$ROW" ||
     { echo "Dashboard tunnel rows must use a connection switch" >&2; exit 1; }
-grep -q 'Toggle(isOn: connectionBinding)' "$DETAIL" ||
-    { echo "Dashboard tunnel details must use a connection switch" >&2; exit 1; }
-test "$(grep -c 'Toggle(isOn:' "$MENU")" -ge 2 ||
-    { echo "Menu-bar tunnel rows must use connection switches" >&2; exit 1; }
-
 grep -q '\.toggleStyle(\.switch)' "$ROW" ||
     { echo "Dashboard row connection control must use switch styling" >&2; exit 1; }
-grep -q '\.toggleStyle(\.switch)' "$DETAIL" ||
-    { echo "Dashboard detail connection control must use switch styling" >&2; exit 1; }
 
-if grep -Fq 'Text(tunnel.isActive ? "Disconnect" : "Connect")' "$ROW" ||
-    grep -Fq 'Text(live.isActive ? "Disconnect" : "Connect")' "$DETAIL" ||
-    grep -Fq 'Button(isActive ? "Disconnect" : "Connect")' "$MENU" ||
+# Dashboard detail (redesigned dashboard): one prominent Connect/Disconnect
+# button, on the same binding as the rows, with the tunnel name for VoiceOver.
+grep -q 'connectionBinding\.wrappedValue = !live\.isActive' "$DETAIL" ||
+    { echo "Dashboard tunnel details must toggle the connection through connectionBinding" >&2; exit 1; }
+grep -Fq 'Text(live.isActive ? "Disconnect" : "Connect")' "$DETAIL" ||
+    { echo "Dashboard tunnel details must offer a Connect/Disconnect button" >&2; exit 1; }
+grep -Fq '.accessibilityLabel("\(live.isActive ? "Disconnect" : "Connect") \(live.name)")' "$DETAIL" ||
+    { echo "The detail connection button must name the tunnel for accessibility" >&2; exit 1; }
+
+# Menu bar: still switches.
+test "$(grep -c 'Toggle(isOn:' "$MENU")" -ge 2 ||
+    { echo "Menu-bar tunnel rows must use connection switches" >&2; exit 1; }
+grep -q '\.toggleStyle(\.switch)' "$MENU" ||
+    { echo "Menu-bar connection controls must use switch styling" >&2; exit 1; }
+
+# Per-tunnel text buttons are still banned in the menu bar, where space is tight.
+if grep -Fq 'Button(isActive ? "Disconnect" : "Connect")' "$MENU" ||
     grep -Fq 'Button("Disconnect", action: action)' "$MENU"; then
-    echo "Per-tunnel Connect/Disconnect buttons must be replaced by switches" >&2
+    echo "Menu-bar tunnel rows must use switches, not Connect/Disconnect buttons" >&2
     exit 1
 fi
 

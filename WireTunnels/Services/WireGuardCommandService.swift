@@ -23,8 +23,8 @@ struct RouteEntry: Codable, Equatable {
 @MainActor
 final class WireGuardCommandService {
     nonisolated static let helperMachServiceName = "com.fmdigitech.WireTunnels.helper"
-    nonisolated static let expectedHelperVersion = "1.1.0"
-    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush"
+    nonisolated static let expectedHelperVersion = "1.2.0"
+    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch"
     private static let helperCheckTimeoutNanoseconds: UInt64 = 3_000_000_000
     private static let keyGenerationTimeoutNanoseconds: UInt64 = 10_000_000_000
     nonisolated private static let operationTimeoutNanoseconds: UInt64 = 30_000_000_000
@@ -500,6 +500,22 @@ final class WireGuardCommandService {
         }
     }
 
+    func applyProfileFirewall() async throws {
+        return try await performHelperOperation(timeoutDescription: "Turning the firewall on") { helper, complete in
+            helper.applyProfileFirewall { success, errorMessage in
+                complete(success ? .success(()) : .failure(CommandError.profileFirewallFailed(errorMessage ?? "Unknown")))
+            }
+        }
+    }
+
+    func releaseProfileFirewall() async throws {
+        return try await performHelperOperation(timeoutDescription: "Restoring the firewall") { helper, complete in
+            helper.releaseProfileFirewall { success, errorMessage in
+                complete(success ? .success(()) : .failure(CommandError.profileFirewallFailed(errorMessage ?? "Unknown")))
+            }
+        }
+    }
+
     func flushDNSCache() async throws {
         return try await performHelperOperation(timeoutDescription: "Flushing the DNS cache") { helper, complete in
             helper.flushDNSCache { success, errorMessage in
@@ -764,6 +780,31 @@ final class WireGuardCommandService {
         }
     }
 
+    /// Every process of the Mac that waits on a port; the helper answers administrators only.
+    func listListeningSockets() async throws -> [ListeningSocket] {
+        let data: Data = try await performHelperOperation(timeoutDescription: "Listing listening ports") { helper, complete in
+            helper.listListeningSockets { data, errorMessage in
+                if let data {
+                    complete(.success(data))
+                } else {
+                    complete(.failure(CommandError.portsFailed(errorMessage ?? "Unknown")))
+                }
+            }
+        }
+        return try JSONDecoder().decode([ListeningSocket].self, from: data)
+    }
+
+    /// For processes of other users and of macOS: asks for an administrator password first.
+    func terminateListeningProcess(_ request: TerminationRequest) async throws {
+        let authorization = try adminAuthorizationToken()
+        let data = try JSONEncoder().encode(request)
+        try await performHelperOperation(timeoutDescription: "Ending a process") { helper, complete in
+            helper.terminateListeningProcess(request: data, authorization: authorization) { success, errorMessage in
+                complete(success ? .success(()) : .failure(CommandError.portsFailed(errorMessage ?? "Unknown")))
+            }
+        }
+    }
+
     func listManagedTunnelUsers(id: UUID) async throws -> [ManagedTunnelUserSession] {
         let authorization = try adminAuthorizationToken()
         let data: Data = try await performHelperOperation(timeoutDescription: "Loading managed tunnel users") { helper, complete in
@@ -854,7 +895,9 @@ enum CommandError: LocalizedError {
     case splitDNSFailed(String)
     case profileDNSFailed(String)
     case profileProxyFailed(String)
+    case profileFirewallFailed(String)
     case flushDNSFailed(String)
+    case portsFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -881,7 +924,9 @@ enum CommandError: LocalizedError {
         case .splitDNSFailed(let msg): return "Split DNS update failed: \(msg)"
         case .profileDNSFailed(let msg): return "Network profile DNS failed: \(msg)"
         case .profileProxyFailed(let msg): return "Network profile proxy failed: \(msg)"
+        case .profileFirewallFailed(let msg): return "Network profile firewall failed: \(msg)"
         case .flushDNSFailed(let msg): return "Flushing the DNS cache failed: \(msg)"
+        case .portsFailed(let msg): return msg
         }
     }
 }

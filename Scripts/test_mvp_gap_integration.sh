@@ -10,7 +10,7 @@ SETTINGS="$ROOT_DIR/WireTunnels/Views/Settings/SettingsView.swift"
 
 test "$(grep -c 'guard parsed\.isValid' "$MANAGER")" -ge 3 ||
     { echo "Import, create, and update must reject invalid configurations" >&2; exit 1; }
-grep -q 'parsed\.warnings' "$IMPORT" ||
+grep -q 'Configuration warnings' "$IMPORT" && grep -q 'severity != \.error' "$IMPORT" ||
     { echo "Import UI must display warnings from the selected config" >&2; exit 1; }
 grep -q 'guard await statusMonitor\.refresh()' "$MANAGER" ||
     { echo "Tunnel state must only change after a successful status refresh" >&2; exit 1; }

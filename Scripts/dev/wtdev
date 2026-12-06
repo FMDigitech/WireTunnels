@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Talks to a developer build of WireTunnels (Scripts/dev/build_dev_app.sh).
+
+    wtdev status
+    wtdev tunnel.connect tunnel=Home
+    wtdev setup.set port=51830 internet=true sudoPassword=@-    # @- reads the value from stdin
+
+Values are JSON when they parse as JSON (true, 5), text otherwise. Over SSH:
+    ssh user@mac python3 - status < Scripts/dev/wtdev
+"""
+import json
+import os
+import socket
+import sys
+
+SOCKET = os.environ.get('WTDEV_SOCKET') or os.path.expanduser('~/Library/Application Support/WireTunnels/dev.sock')
+
+
+def main():
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    request = {'cmd': sys.argv[1]}
+    for pair in sys.argv[2:]:
+        key, separator, value = pair.partition('=')
+        if not separator:
+            sys.exit(f'not key=value: {pair}')
+        if value == '@-':
+            request[key] = sys.stdin.readline().rstrip('\n')
+            continue
+        try:
+            request[key] = json.loads(value)
+        except ValueError:
+            request[key] = value
+    connection = socket.socket(socket.AF_UNIX)
+    connection.settimeout(900)
+    try:
+        connection.connect(SOCKET)
+    except OSError as error:
+        sys.exit(f'No developer build is listening ({error}). Create dev-control.enabled and start the app.')
+    connection.sendall(json.dumps(request).encode() + b'\n')
+    answer = b''
+    while True:
+        chunk = connection.recv(65536)
+        if not chunk:
+            break
+        answer += chunk
+    if not answer:
+        sys.exit('The app closed the connection without answering')
+    parsed = json.loads(answer)
+    print(json.dumps(parsed.get('result', parsed), indent=1, sort_keys=True))
+    sys.exit(0 if parsed.get('ok') else 1)
+
+
+main()

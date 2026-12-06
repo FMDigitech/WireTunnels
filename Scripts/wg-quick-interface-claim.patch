@@ -1,0 +1,93 @@
+--- wg-quick
++++ wg-quick
+@@ -128,6 +128,49 @@
+ 	get_real_interface
+ }
+ 
++# macOS hands a utun name to the next tunnel as soon as it is free, while the route monitor of
++# the previous one may still be running. Each `up` claims its utun, and a monitor that no longer
++# holds the claim must leave that name's routes and loop guard alone.
++RUNTIME_DIR="/var/run/wireguard"
++TUNNEL_CLAIM=""
++
++claim_interface() {
++	TUNNEL_CLAIM="$$-$RANDOM$RANDOM"
++	printf '%s\n' "$TUNNEL_CLAIM" > "$RUNTIME_DIR/$REAL_INTERFACE.owner"
++}
++
++holds_interface() {
++	local current=""
++	[[ -f "$RUNTIME_DIR/$REAL_INTERFACE.owner" ]] || return 0
++	read -r current < "$RUNTIME_DIR/$REAL_INTERFACE.owner" || true
++	[[ $current == "$TUNNEL_CLAIM" ]]
++}
++
++monitor_cleanup() {
++	if holds_interface; then
++		del_routes
++		del_dns
++	elif [[ -n ${WIRETUNNELS_DNS_HELPER:-} ]]; then
++		# Releases only this tunnel's own DNS claim, never the new tunnel's.
++		del_dns
++	fi
++}
++
++# `down` returns only after the monitor has removed what it added, so the next `up` cannot race it.
++wait_for_monitor() {
++	local record="$RUNTIME_DIR/$INTERFACE.monitor" pid="" attempt
++	[[ -f $record ]] || return 0
++	read -r pid < "$record" || true
++	if [[ $pid =~ ^[0-9]+$ ]]; then
++		for ((attempt = 0; attempt < 80; ++attempt)); do
++			kill -0 "$pid" 2>/dev/null || break
++			sleep 0.1
++		done
++		kill -0 "$pid" 2>/dev/null && echo "[!] The route monitor of $INTERFACE is still cleaning up" >&2
++	fi
++	rm -f "$record"
++}
++
+ del_routes() {
+ 	[[ -n $REAL_INTERFACE ]] || return 0
+ 	local todelete=( ) destination gateway netif
+@@ -506,7 +549,7 @@
+ 
+ monitor_daemon() {
+ 	echo "[+] Backgrounding route monitor" >&2
+-	(trap 'del_routes; del_dns; exit 0' INT TERM EXIT
++	(trap 'monitor_cleanup; exit 0' INT TERM EXIT
+ 	exec >/dev/null 2>&1
+ 	exec 19< <(exec route -n monitor)
+ 	local event mpid=$!
+@@ -516,6 +559,7 @@
+ 	# endpoints change.
+ 	while read -u 19 -r event; do
+ 		[[ $event == RTM_* ]] || continue
++		holds_interface || break
+ 		ifconfig "$REAL_INTERFACE" >/dev/null 2>&1 || break
+ 		[[ $AUTO_ROUTE4 -eq 1 || $AUTO_ROUTE6 -eq 1 ]] && set_endpoint_direct_route
+ 		[[ -z $MTU ]] && set_mtu
+@@ -525,6 +569,7 @@
+ 		fi
+ 	done
+ 	kill $mpid) &
++	printf '%s\n' "$!" > "$RUNTIME_DIR/$INTERFACE.monitor"
+ 	[[ -n $LAUNCHED_BY_LAUNCHD ]] || disown
+ }
+ 
+@@ -636,6 +681,7 @@
+ 	get_real_interface && die "\`$INTERFACE' already exists as \`$REAL_INTERFACE'"
+ 	trap 'status=$?; echo "[+] Restoring DNS after failed startup" >&2; del_dns || echo "[!] Failed to restore DNS during startup cleanup" >&2; del_if; del_routes; exit "$status"' INT TERM EXIT
+ 	add_if
++	claim_interface
+ 	execute_hooks "${PRE_UP[@]}"
+ 	set_config
+ 	for i in "${ADDRESSES[@]}"; do
+@@ -671,6 +717,7 @@
+ 	execute_hooks "${PRE_DOWN[@]}"
+ 	[[ $SAVE_CONFIG -eq 0 ]] || save_config
+ 	del_if
++	wait_for_monitor
+ 	[[ ${#DNS[@]} -eq 0 ]] || del_dns
+ 	execute_hooks "${POST_DOWN[@]}"
+ }

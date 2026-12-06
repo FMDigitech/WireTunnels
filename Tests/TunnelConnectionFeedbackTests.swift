@@ -84,6 +84,16 @@ struct TunnelConnectionFeedbackTests {
         guard feedback.menuBarStatus(hasActiveTunnels: false) == .idle else {
             fatalError("Deleting a tunnel must remove its stale warning")
         }
+        var drops = TunnelConnectionFeedback()
+        guard drops.vanished(first, wasSettled: true, isBusy: false), drops.status(for: first) == .connectionLost else {
+            fatalError("A tunnel that was up and idle and is gone dropped on its own: notify and warn")
+        }
+        guard !drops.vanished(second, wasSettled: true, isBusy: true), drops.status(for: second) == nil else {
+            fatalError("A tunnel being connected or disconnected is not a drop")
+        }
+        guard !drops.vanished(second, wasSettled: false, isBusy: false), drops.status(for: second) == .connectionLost else {
+            fatalError("A tunnel not settled before the status (launch, stale status) warns without notifying")
+        }
         print("PASS: automatic failures stay passive and connection indicators follow recovery")
     }
 }

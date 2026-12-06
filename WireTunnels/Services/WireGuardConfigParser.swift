@@ -87,6 +87,16 @@ nonisolated enum IPFamilyRouting {
         return halves.count == 2
     }
 
+    /// Whether traffic to `address` goes into a tunnel with these AllowedIPs.
+    static func covers(_ address: String, allowedIPs: [String]) -> Bool {
+        guard let host = parse(address) else { return false }
+        return allowedIPs.compactMap(parse).contains { entry in
+            guard entry.family == host.family else { return false }
+            let bits = min(max(entry.prefix ?? entry.bytes.count * 8, 0), entry.bytes.count * 8)
+            return (0..<bits).allSatisfy { (entry.bytes[$0 / 8] ^ host.bytes[$0 / 8]) & (0x80 >> ($0 % 8)) == 0 }
+        }
+    }
+
     static func routedAllFamilies(allowedIPs: [String]) -> Set<IPFamily> {
         Set(IPFamily.allCases.filter { routesAll($0, allowedIPs: allowedIPs) })
     }
@@ -297,7 +307,7 @@ enum ConfigWarning: String {
     case missingDNS = "DNS not configured"
     case missingEndpoint = "Endpoint not specified"
     case fullTunnel = "AllowedIPs includes 0.0.0.0/0 — full tunnel mode"
-    case multiplePeers = "Multiple peers found — only first peer used in MVP"
+    case multiplePeers = "Multiple peers found — all of them are applied when you connect, but only the first is shown and checked here"
     case ipv4RoutedWithoutAddress = "AllowedIPs routes all IPv4 traffic but there is no IPv4 Address, so IPv4 will leak"
     case ipv6RoutedWithoutAddress = "AllowedIPs routes all IPv6 traffic but there is no IPv6 Address, so IPv6 will leak"
 }

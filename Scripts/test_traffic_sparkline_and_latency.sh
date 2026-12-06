@@ -7,16 +7,16 @@ DETAIL="$ROOT_DIR/WireTunnels/Views/Dashboard/TunnelDetailView.swift"
 PING="$ROOT_DIR/WireTunnels/Services/PingService.swift"
 MANAGER="$ROOT_DIR/WireTunnels/Services/TunnelManager.swift"
 
-grep -q '^import Charts' "$ROW" ||
-    { echo "TunnelRowView must import Charts for the sparkline" >&2; exit 1; }
-grep -q 'if tunnel.isActive, !trafficSamples.isEmpty {' "$ROW" ||
-    { echo "Sparkline must be gated on isActive and non-empty samples" >&2; exit 1; }
-grep -q 'tunnelManager.trafficHistory\[tunnel.id\]' "$ROW" ||
-    { echo "Sparkline must reuse the existing trafficHistory data, not collect its own" >&2; exit 1; }
+grep -q '^import Charts' "$DETAIL" ||
+    { echo "TunnelDetailView must import Charts for the traffic chart" >&2; exit 1; }
+grep -q 'guard tunnel.isActive, let last = tunnelManager.trafficHistory' "$ROW" ||
+    { echo "Row traffic must be gated on isActive and non-empty history" >&2; exit 1; }
+grep -q 'tunnelManager.trafficHistory\[live.id\]' "$DETAIL" ||
+    { echo "Traffic chart must reuse the existing trafficHistory data, not collect its own" >&2; exit 1; }
 
 test -f "$PING" ||
     { echo "PingService.swift must exist" >&2; exit 1; }
-grep -q 'nonisolated static func measureLatency(host: String) -> \[Double\]' "$PING" ||
+grep -q 'nonisolated static func measureLatency(host: String, count: Int = 3' "$PING" ||
     { echo "PingService must expose measureLatency(host:)" >&2; exit 1; }
 grep -q '"/sbin/ping"' "$PING" ||
     { echo "PingService must use the system ping binary" >&2; exit 1; }

@@ -1,0 +1,4 @@
+/wtd
+/wtd-*
+*.test
+/dist/

@@ -7,6 +7,7 @@ import ServiceManagement
 struct SettingsView: View {
     @EnvironmentObject var tunnelManager: TunnelManager
     @EnvironmentObject var updaterService: UpdaterService
+    @Environment(\.openURL) private var openURL
 
     @AppStorage("launchAtLogin")     var launchAtLogin    = false
     @AppStorage("showNotifications") var showNotifications = false
@@ -19,6 +20,7 @@ struct SettingsView: View {
     @AppStorage("notchHoverOnly")    var notchHoverOnly   = false
 
     @State private var category: SettingsCategory = .behavior
+    @AppStorage(TunnelManager.autoRecoveryKey) private var reconnectUnresponsive = false
     @State private var showingResetConfirm = false
     @State private var isRedetecting = false
     @ObservedObject private var logService: LogService = .shared
@@ -36,6 +38,15 @@ struct SettingsView: View {
                 // MARK: Monitoring
                 SettingsSection(title: "Monitoring", systemImage: "waveform.path.ecg") {
                     MonitoringSettingsView()
+                    Divider()
+                    Toggle(isOn: $reconnectUnresponsive) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Reconnect tunnels that stop answering").font(.callout.weight(.semibold))
+                            Text("Judged only on WireGuard's own handshake and traffic counters; no host is contacted for this. Up to 3 attempts, further apart each time. If a restart fails, the tunnel stays disconnected and you are told.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .toggleStyle(.switch)
                 }
 
                 // MARK: WireGuard Tools
@@ -423,6 +434,34 @@ struct SettingsView: View {
                         }
 
                         Spacer()
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Help us improve WireTunnels")
+                            .font(.subheadline.weight(.semibold))
+                        Text("These buttons open GitHub in your browser with the page already filled in. You review it and send it with your own account. Only the app version, macOS version and Mac type are included, never a tunnel, key or address.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            Button {
+                                openURL(FeedbackReport.url(.problem))
+                            } label: {
+                                Label("Report a problem", systemImage: "ladybug")
+                            }
+                            Button {
+                                openURL(FeedbackReport.url(.idea))
+                            } label: {
+                                Label("Suggest an idea", systemImage: "lightbulb")
+                            }
+                            Button {
+                                openURL(FeedbackLinks.repository)
+                            } label: {
+                                Label("Star on GitHub", systemImage: "star")
+                            }
+                        }
                     }
                 }
             }

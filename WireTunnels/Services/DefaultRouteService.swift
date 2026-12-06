@@ -11,10 +11,10 @@ enum DefaultRouteService {
     }
 
     /// Blocking — call from a background task, not the main actor.
-    nonisolated static func currentDefaultRoute() -> DefaultRoute? {
+    nonisolated static func currentDefaultRoute(ipv6: Bool = false) -> DefaultRoute? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/sbin/route")
-        process.arguments = ["-n", "get", "default"]
+        process.arguments = ["-n", "get"] + (ipv6 ? ["-inet6"] : []) + ["default"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = Pipe()

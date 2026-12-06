@@ -120,6 +120,9 @@ private final class StopFixture {
     func reportTunnelFailure(_ tunnel: Tunnel, message: String, automatic: Bool) async {
         failures.append(message)
     }
+    func reportDrop(_ tunnel: Tunnel, message: String) async {
+        await reportTunnelFailure(tunnel, message: message, automatic: true)
+    }
     func restart() async { await reconnectAfterWake(tunnels[0]) }
 
     // PRODUCTION_STOP_METHODS
