@@ -8,6 +8,36 @@
         <description>WireTunnels update feed</description>
         <language>en</language>
         <item>
+            <title>Version 1.2.0</title>
+            <pubDate>Sun, 06 Dec 2026 00:00:00 +0000</pubDate>
+            <sparkle:version>12</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>New: Server, to set up your own WireGuard server (wtd) on a Linux machine over SSH, or on this Mac with Docker Desktop, and connect to it, with devices, people, QR codes for phones and a recovery kit</li>
+                    <li>New: Ports &amp; Containers, This Network (with a network history), Network Doctor and My Machines</li>
+                    <li>New: a Reconnect button, multi-hop chains in the menu bar, and optional automatic recovery of a tunnel that stops answering</li>
+                    <li>New: Network Profiles can turn the firewall on, with a Public Wi-Fi Mode and an encrypted DNS profile</li>
+                    <li>New: Settings &gt; About &gt; Report a problem / Suggest an idea opens a GitHub issue already filled in. Found a problem or have an idea? Please tell us</li>
+                    <li>Fix: an import with more than one peer said the others were unused, but every peer is applied; the review now shows what each routes</li>
+                    <li>Fix: a kill switch an administrator turns on for a shared tunnel now protects users who are already connected</li>
+                    <li>Fix: a reconnect could lose the new tunnel's routes, and one macOS user's kill switch could be removed by another's</li>
+                </ul>
+                <p><strong>Notes</strong></p>
+                <ul>
+                    <li>Existing installs will be prompted to approve the updated privileged helper on first launch after upgrading</li>
+                    <li>If you set up a server with an earlier build, create its dedicated user again and make a new recovery kit (the app tells you)</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/FMDigitech/WireTunnels/releases/download/v1.2.0/WireTunnels-1.2.0.dmg"
+                sparkle:edSignature="j/aRdaGYBEJiuixB4Vh+CrpFO9+qRG7VXR6WhbQGm3YTV/0+m+yvlKCgr0Y6Fx6syv1DbMCKHXDkQN2LhlJiBg=="
+                length="25102524"
+                type="application/octet-stream"
+            />
+        </item>
+        <item>
             <title>Version 1.1.0</title>
             <pubDate>Mon, 16 Nov 2026 00:00:00 +0000</pubDate>
             <sparkle:version>11</sparkle:version>
