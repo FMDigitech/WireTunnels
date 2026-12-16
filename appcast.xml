@@ -8,6 +8,32 @@
         <description>WireTunnels update feed</description>
         <language>en</language>
         <item>
+            <title>Version 1.2.1</title>
+            <pubDate>Wed, 16 Dec 2026 00:00:00 +0000</pubDate>
+            <sparkle:version>17</sparkle:version>
+            <sparkle:shortVersionString>1.2.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>New: split tunnel by app. Pick the apps that use a tunnel; every other app keeps your regular connection (thanks @rumym, #5)</li>
+                    <li>New: a monitoring host for each tunnel, set from the tunnel's Overview or Settings &gt; Monitoring (thanks @calocen)</li>
+                    <li>Fix: a split tunnel read Poor when it could not be measured; it now reads "Not measured" and says why, also when the host does not answer pings (thanks @calocen)</li>
+                    <li>Fix: the notch view showed a black tab on screens without a notch and covered nearby menu bar icons (thanks @calocen)</li>
+                </ul>
+                <p><strong>Notes</strong></p>
+                <ul>
+                    <li>Existing installs will be prompted to approve the updated privileged helper on first launch after upgrading</li>
+                    <li>To use split tunnel by app, macOS asks you to allow the WireTunnels system extension</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/FMDigitech/WireTunnels/releases/download/v1.2.1/WireTunnels-1.2.1.dmg"
+                sparkle:edSignature="F8VT0cRFQFTpA0yciOVb1OyvwmnHF980vae9WhrUvslw6/89WPOOdLB3N+6Ng7MR4D30lixjsCUMMGpAjDdZCA=="
+                length="25096886"
+                type="application/octet-stream"
+            />
+        </item>
+        <item>
             <title>Version 1.2.0</title>
             <pubDate>Sun, 06 Dec 2026 00:00:00 +0000</pubDate>
             <sparkle:version>12</sparkle:version>
