@@ -74,6 +74,14 @@ WireTunnels is a signed and notarized `.dmg` for macOS 14 (Sonoma) or later, on 
 
 ---
 
+## What's new in 1.2.1
+
+* **Split tunnel by app.** Pick the apps that use a tunnel; every other app keeps your regular connection. Commands run inside a chosen app are included. Requested by [@rumym](https://github.com/rumym) (#5).
+* **Monitoring host per tunnel.** Each tunnel can be measured against its own host, and a tunnel that cannot be measured says so instead of reading Poor.
+* **Notch view.** No more black tab on screens without a notch, and nearby menu bar icons stay clickable.
+
+Thanks to [@calocen](https://github.com/calocen) for the reports behind the monitoring and notch changes.
+
 ## What's new in 1.2.0
 
 **Your own server**
@@ -176,7 +184,7 @@ Status, latest handshake, endpoint, interface, DNS, Allowed IPs, traffic and spe
 Route one tunnel through another so that the exit server sees the hop's address, not yours. Chains are connected as a unit, from the dashboard or the menu bar, and survive sleep.
 
 ### Kill switch, split DNS and split tunnel
-A per-tunnel kill switch on the macOS packet filter, per-domain split DNS, and runtime exclusions for ranges that should bypass a tunnel.
+A per-tunnel kill switch on the macOS packet filter, per-domain split DNS, runtime exclusions for ranges that should bypass a tunnel, and split tunnel by app (only the apps you choose use the tunnel; `ping` cannot be routed per app).
 
 ### Network Profiles
 Per Wi-Fi network or Ethernet subnet: DNS, proxy, firewall, connect or disconnect tunnels, run a Shortcut. Your own settings are restored when the profile ends.

@@ -47,6 +47,13 @@ nonisolated struct LinkQualityStats: Equatable {
     let p95Ms: Double?
 
     var lossPercent: Double { sent == 0 ? 0 : Double(lost) / Double(sent) * 100 }
+
+    /// Every recent probe was lost, yet WireGuard completed a handshake in the last 3 minutes (it renews every
+    /// 2 while traffic flows): the tunnel works and the host simply does not answer pings, often a firewall.
+    func hostIsSilent(lastHandshake: Date?, now: Date = Date()) -> Bool {
+        guard sent >= 3, lost == sent, let lastHandshake else { return false }
+        return now.timeIntervalSince(lastHandshake) < 180
+    }
     var isMeasured: Bool { sent > 0 }
 
     init(samples: [ProbeSample]) {
@@ -93,4 +100,88 @@ nonisolated struct ProbePlan: Equatable {
     var samplesKept: Int { retentionHours * 3_600 / max(intervalSeconds, 1) }
     var trafficPerDayBytes: Int { probesPerDay * Self.bytesPerProbe }
     var memoryBytesPerTunnel: Int { samplesKept * Self.bytesPerStoredSample }
+}
+
+/// What the user chose in Settings › Monitoring. Probes are opt-in: nothing is sent until `enabled`.
+nonisolated struct MonitoringSettings: Codable, Equatable {
+    var enabled = false
+    /// Empty = ping each tunnel's own server (outside the tunnel); otherwise a host probed through the tunnel.
+    var destination = ""
+    var intervalSeconds = 10
+    var retentionHours = 6
+    var thresholds = QualityThresholds.standard
+    /// Per-tunnel host, keyed by tunnel id; overrides `destination` for that tunnel and is probed through it.
+    var tunnelDestinations: [String: String] = [:]
+
+    var plan: ProbePlan { ProbePlan(intervalSeconds: intervalSeconds, retentionHours: retentionHours) }
+
+    /// Why the settings cannot be applied yet, shown next to the field. nil = valid.
+    var validationMessage: String? {
+        if !ProbePlan.intervals.contains(intervalSeconds) { return "Pick one of the listed intervals." }
+        if !thresholds.isValid { return "Fair limits must be lower than Poor limits." }
+        for host in [destination] + Array(tunnelDestinations.values) {
+            let host = host.trimmingCharacters(in: .whitespaces)
+            if !host.isEmpty, host.rangeOfCharacter(from: CharacterSet(charactersIn: " /\\\"'`;&|<>$")) != nil {
+                return "Use a host name or an IP address, nothing else."
+            }
+        }
+        return nil
+    }
+
+    /// The host probed for this tunnel: its own override, else the global one. Empty = its server, outside the tunnel.
+    func destination(for tunnelID: UUID) -> String {
+        let own = tunnelDestinations[tunnelID.uuidString]?.trimmingCharacters(in: .whitespaces) ?? ""
+        return own.isEmpty ? destination.trimmingCharacters(in: .whitespaces) : own
+    }
+
+    /// True when every address a host resolved to is an IP none of the tunnel's AllowedIPs carry:
+    /// WireGuard would drop every probe. Not an IP (or nothing resolved) = not judged, probed as usual.
+    static func isOutside(_ addresses: [String], allowedIPs: [String]) -> Bool {
+        let carried = allowedIPs.compactMap(subnet)
+        return !addresses.isEmpty && addresses.allSatisfy { address in
+            subnet(address) != nil && !carried.contains { $0.contains(address) }
+        }
+    }
+
+    /// A likely host inside the tunnel to ping: the first address of the tunnel's own network
+    /// (the usual server address, e.g. 10.8.0.1 for a client at 10.8.0.25). IPv4 only; nil when there is no guess.
+    static func suggestedHost(tunnelAddresses: [String], allowedIPs: [String]) -> String? {
+        for entry in tunnelAddresses {
+            let own = entry.split(separator: "/").first.map(String.init) ?? entry
+            guard !own.contains(":") else { continue }
+            let networks = (allowedIPs + [entry]).compactMap(subnet).compactMap { net -> (String, Int)? in
+                let parts = net.canonicalCIDR.split(separator: "/")
+                guard parts.count == 2, let prefix = Int(parts[1]), (16...30).contains(prefix),
+                      !parts[0].contains(":"), net.contains(own) else { return nil }
+                return (String(parts[0]), prefix)
+            }
+            // The narrowest network around the tunnel's address is its own; 10.0.0.0/8-style routes are too broad to guess from.
+            guard let network = networks.max(by: { $0.1 < $1.1 })?.0 else { continue }
+            var octets = network.split(separator: ".").compactMap { Int($0) }
+            guard octets.count == 4 else { continue }
+            octets[3] += 1
+            let guess = octets.map(String.init).joined(separator: ".")
+            if guess != own { return guess }
+        }
+        return nil
+    }
+
+    private static func subnet(_ text: String) -> IPSubnet? {
+        let text = text.trimmingCharacters(in: .whitespaces)
+        return IPSubnet(text.contains("/") ? text : text + (text.contains(":") ? "/128" : "/32"))
+    }
+}
+
+nonisolated extension MonitoringSettings {
+    // Settings saved before 1.2.1 have no tunnelDestinations; decode them instead of resetting to defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = MonitoringSettings()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        destination = try c.decodeIfPresent(String.self, forKey: .destination) ?? d.destination
+        intervalSeconds = try c.decodeIfPresent(Int.self, forKey: .intervalSeconds) ?? d.intervalSeconds
+        retentionHours = try c.decodeIfPresent(Int.self, forKey: .retentionHours) ?? d.retentionHours
+        thresholds = try c.decodeIfPresent(QualityThresholds.self, forKey: .thresholds) ?? d.thresholds
+        tunnelDestinations = try c.decodeIfPresent([String: String].self, forKey: .tunnelDestinations) ?? [:]
+    }
 }

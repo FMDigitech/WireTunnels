@@ -3,12 +3,41 @@ import SwiftUI
 /// Settings › Monitoring. Edits a draft; nothing changes until Apply, and invalid values block Apply.
 struct MonitoringSettingsView: View {
     @EnvironmentObject var monitor: LinkQualityMonitor
+    @EnvironmentObject var tunnelManager: TunnelManager
     @State private var draft = MonitoringSettings()
     @State private var loaded = false
     @State private var justApplied = false
 
     private var plan: ProbePlan { draft.plan }
-    private var activeTunnelNote: String { draft.destination.isEmpty ? "the tunnel's own server" : draft.destination }
+    private var activeTunnelNote: String {
+        let base = draft.destination.isEmpty ? "the tunnel's own server" : draft.destination
+        let hasOverrides = draft.tunnelDestinations.values.contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return hasOverrides ? "\(base), or the tunnel's own host where one is set" : base
+    }
+
+    private func outside(_ host: String, _ tunnel: Tunnel) -> Bool {
+        MonitoringSettings.isOutside([host.trimmingCharacters(in: .whitespaces)], allowedIPs: tunnel.allowedIPs + tunnel.inventoryAllowedIPs)
+    }
+
+    /// Tunnels the global host would not reach (an IP outside their AllowedIPs) and that have no host of their own.
+    private var notCarryingGlobalHost: [String] {
+        let global = draft.destination.trimmingCharacters(in: .whitespaces)
+        guard !global.isEmpty else { return [] }
+        return tunnelManager.tunnels.filter { tunnel in
+            (draft.tunnelDestinations[tunnel.id.uuidString] ?? "").trimmingCharacters(in: .whitespaces).isEmpty && outside(global, tunnel)
+        }.map(\.name)
+    }
+
+    /// Shows the suggested host inside the tunnel as a hint, so an empty field already says what would work.
+    private func placeholder(for tunnel: Tunnel) -> String {
+        MonitoringSettings.suggestedHost(tunnelAddresses: tunnel.address ?? [], allowedIPs: tunnel.allowedIPs + tunnel.inventoryAllowedIPs)
+            .map { "Same as above (inside the tunnel: try \($0))" } ?? "Same as above"
+    }
+
+    private func tunnelDestination(_ tunnel: Tunnel) -> Binding<String> {
+        Binding(get: { draft.tunnelDestinations[tunnel.id.uuidString] ?? "" },
+                set: { draft.tunnelDestinations[tunnel.id.uuidString] = $0.isEmpty ? nil : $0 })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -29,8 +58,37 @@ struct MonitoringSettingsView: View {
                         .disableAutocorrection(true)
                     Text(draft.destination.isEmpty
                          ? "Each tunnel's server is pinged from this Mac, outside the tunnel. It shows the path to the server, not through it."
-                         : "This host is pinged through each connected tunnel. Choose a host you are happy to send pings to.")
+                         : "This host is pinged through each connected tunnel. A tunnel that does not carry it (not in its AllowedIPs) shows “Not measured”. Choose a host you are happy to send pings to.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if !notCarryingGlobalHost.isEmpty {
+                        Text("Not carried by \(notCarryingGlobalHost.joined(separator: ", ")): \(notCarryingGlobalHost.count == 1 ? "it" : "they") will show “Not measured” unless you set a host for \(notCarryingGlobalHost.count == 1 ? "it" : "them") below.")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+
+                if !tunnelManager.tunnels.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Per tunnel").font(.callout.weight(.medium))
+                        Text("A host set here replaces the one above for that tunnel and is pinged through it. Useful for split tunnels, where only the tunnel's own network (for example its server's tunnel address) goes through it.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                            ForEach(tunnelManager.tunnels) { tunnel in
+                                GridRow {
+                                    Text(tunnel.name).lineLimit(1)
+                                    TextField(placeholder(for: tunnel), text: tunnelDestination(tunnel))
+                                        .textFieldStyle(.roundedBorder)
+                                        .disableAutocorrection(true)
+                                }
+                                if let host = draft.tunnelDestinations[tunnel.id.uuidString], outside(host, tunnel) {
+                                    GridRow {
+                                        Text("")
+                                        Text("\(host) is not in this tunnel's AllowedIPs: it will show “Not measured”.")
+                                            .font(.caption).foregroundStyle(.orange)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 HStack(spacing: 24) {

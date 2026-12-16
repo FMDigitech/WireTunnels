@@ -2,6 +2,29 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
+## 1.2.1 (17) — released 2026-12-16
+
+Thanks to [@rumym](https://github.com/rumym) for asking for app-based split tunneling (#5), and to [@calocen](https://github.com/calocen) (Carlos) for the reports, screenshots and patient testing behind the monitoring and notch changes.
+
+### Split tunnel by app (#5)
+- **Only These Apps.** A tunnel's detail page has a list of apps: an added app, including the commands run inside it (a terminal, for example), reaches the tunnel's AllowedIPs through the tunnel and everything else through the regular connection. Every other app keeps using the regular connection. With `0.0.0.0/0, ::/0` in AllowedIPs all of the chosen app's traffic goes through the tunnel. While the tunnel is off, the chosen apps cannot reach those addresses. Apps can be changed while the tunnel is disconnected.
+- It works through a system extension (`NETransparentProxyProvider`), which macOS asks you to allow the first time.
+- A tunnel with chosen apps adds no system-wide route and does not set its config's `DNS` for the whole Mac. Split DNS keeps working: the tunnel's DNS servers get a host route when AllowedIPs covers them.
+- `ping` and other ICMP traffic cannot be routed per app.
+- The helper protocol revision changed, so the helper is replaced.
+
+### Notch
+- No black tab on screens without a notch (external monitors): the notch view is shown only on a screen with a real notch.
+- The area that opens it follows the drawn notch, so nearby menu bar icons stay clickable, and it closes sooner.
+
+### Monitoring
+- **A monitoring host per tunnel.** Settings › Monitoring › Per tunnel sets a host for one tunnel; it replaces the global host for that tunnel and is pinged through it. On a split tunnel the global host (for example a public IP) is not in the tunnel's AllowedIPs, so WireGuard dropped every probe and the tunnel always read Poor; set the server's tunnel address (e.g. `10.x.y.1`) there instead. Settings saved by older versions load unchanged.
+- **A host a tunnel does not carry now reads "Not measured", not Poor.** When the monitoring host is an IP outside a tunnel's AllowedIPs, that tunnel is not probed and its Overview says why, with a link to set a host for it. Host names are resolved first (IPv4, as ping uses), so a name pointing outside the tunnel is treated the same. The Overview probe note now names the tunnel's own host.
+- **Set the host from the tunnel itself.** When a tunnel cannot be measured, its Overview has a host field and a **Try 10.x.y.1** button: the first address of the tunnel's own network, usually the server. Settings › Monitoring shows the same guess in each empty per-tunnel field.
+- **"The host does not answer pings" instead of Poor.** When every probe of the last 5 minutes is lost but WireGuard completed a handshake in the last 3, the tunnel works and the host blocks ICMP: the tunnel shows Not measured and the Overview says so, with the host field to pick another one.
+- Settings › Monitoring warns before Apply when the global host or a tunnel's host is an IP the tunnel does not carry, and names the tunnels affected.
+- Deleting a tunnel also deletes its monitoring host.
+
 ## 1.2.0 — released 2026-12-06
 
 This is a large update. If something does not work, or you have an idea, please tell us: **Settings › About › Report a problem / Suggest an idea** opens a GitHub issue already filled in (see "Help us" below), and pull requests are welcome.

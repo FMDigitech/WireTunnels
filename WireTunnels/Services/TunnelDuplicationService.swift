@@ -55,6 +55,7 @@ final class TunnelDuplicationService {
         copy.killSwitchEnabled = source.killSwitchEnabled
         copy.ipFamilyLeakWarningAcknowledged = source.ipFamilyLeakWarningAcknowledged
         copy.excludedRoutes = source.excludedRoutes
+        copy.splitApps = source.splitApps
         copy.splitDNSDomains = source.splitDNSDomains
         copy.speedTestURL = source.speedTestURL
         copy.autoConnectRule = source.autoConnectRule

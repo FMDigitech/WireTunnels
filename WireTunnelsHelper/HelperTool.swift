@@ -4,7 +4,7 @@ import Foundation
 import Security
 
 private let helperVersionNumber = "1.2.0"
-private let helperProtocolRevisionValue = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch"
+private let helperProtocolRevisionValue = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-4"
 private let applicationIdentifier = "com.fmdigitech.WireTunnels"
 private let applicationTeamIdentifier = "48W4Z4X56T"
 private let clientCodeRequirement = """
@@ -209,6 +209,8 @@ private struct RouteEntry: Codable, Equatable {
     let cidr: String
     let gateway: String?
     let interfaceName: String?
+    /// A default route that only sockets bound to `interfaceName` use (app-based split tunnel).
+    var scoped: Bool? = nil
 }
 
 /// Tracks the routes currently installed per owner (the calling user's uid plus a
@@ -961,6 +963,9 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
     }
 
     private static func routeArguments(for entry: RouteEntry) -> [String] {
+        if entry.scoped == true, let interfaceName = entry.interfaceName {
+            return AppSplit.scopedRouteArguments(cidr: entry.cidr, interface: interfaceName)
+        }
         let parts = entry.cidr.split(separator: "/")
         let address = parts.first.map(String.init) ?? entry.cidr
         var args: [String]
@@ -998,6 +1003,14 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
                 reply(false, "Invalid route CIDR: \(entry.cidr)")
                 return
             }
+            if entry.scoped == true {
+                guard AppSplit.isScopedDefault(cidr: entry.cidr), entry.gateway == nil,
+                      let interfaceName = entry.interfaceName, Self.isValidInterfaceName(interfaceName) else {
+                    reply(false, "Invalid scoped route")
+                    return
+                }
+                continue
+            }
             switch (entry.gateway, entry.interfaceName) {
             case (let gateway?, nil):
                 guard Self.isValidIPLiteral(gateway) else {
@@ -1026,11 +1039,12 @@ private final class HelperSession: NSObject, WireguardHelperProtocol {
         let route = URL(fileURLWithPath: "/sbin/route")
         let previous = RouteTrackingStore.shared.previous(for: trackingKey)
         let removed = previous.filter { !decoded.contains($0) }
-        let added = decoded.filter { !previous.contains($0) }
+        // Interface routes die with their interface, so a stale record must not hide a missing one.
+        let added = decoded.filter { $0.interfaceName != nil || !previous.contains($0) }
 
         for entry in removed {
             let result = runCommand(executable: route, arguments: ["delete"] + Self.routeArguments(for: entry))
-            let benign = (result.stdout + result.stderr).contains("not in table")
+            let benign = AppSplit.isRouteAlreadyGone(output: result.stdout + result.stderr, onInterface: entry.interfaceName != nil)
             guard result.exitCode == 0 || benign else {
                 reply(false, commandError(result, fallback: "Unable to remove route \(entry.cidr)"))
                 return

@@ -40,6 +40,9 @@ def main():
         run_suite(directory, 'dev-tools', ['WireTunnels/Models/DevTools.swift', 'Tests/DevToolsTests.swift'])
         run_suite(directory, 'handshake-health', ['WireTunnels/Models/HandshakeHealth.swift', 'Tests/HandshakeHealthTests.swift'])
         run_suite(directory, 'proxy-settings', ['Shared/ProxySettings.swift', 'Tests/ProxySettingsTests.swift'])
+        run_suite(directory, 'app-split', ['Shared/AppSplit.swift', 'Tests/AppSplitTests.swift'])
+        run_suite(directory, 'split-sockets', ['WireTunnelsSplitProxy/SocketIO.swift', 'Tests/SplitSocketTests.swift'],
+                  flags=('-parse-as-library',))
         run_suite(directory, 'mesh-vpn', ['WireTunnels/Models/MeshVPN.swift', 'Tests/MeshVPNTests.swift'])
         server_models = sorted(str(p.relative_to(ROOT)) for p in (ROOT / 'WireTunnels/Models').glob('Server*.swift'))
         run_suite(directory, 'server-setup', [*server_models, 'WireTunnels/Services/ServerSSH.swift',

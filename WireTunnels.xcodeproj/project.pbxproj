@@ -11,6 +11,7 @@
 		AAAA00102FDC11AA00000010 /* ToolAnchors/ToolAnchors.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAAA000F2FDC11AA0000000F /* ToolAnchors/ToolAnchors.generated.swift */; };
 		DCF55BF22FDC20EE00D04703 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = DCF55BF12FDC20EE00D04702 /* Sparkle */; };
 		DCF55BF52FDC20EE00D04706 /* DynamicNotchKit in Frameworks */ = {isa = PBXBuildFile; productRef = DCF55BF42FDC20EE00D04705 /* DynamicNotchKit */; };
+		BEEF00022FDC11AA00000002 /* com.fmdigitech.WireTunnels.splitproxy in Embed System Extensions */ = {isa = PBXBuildFile; fileRef = BEEF00012FDC11AA00000001 /* com.fmdigitech.WireTunnels.splitproxy */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -20,6 +21,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = AAAA00052FDC11AA00000005;
 			remoteInfo = WireTunnelsHelper;
+		};
+		BEEF00032FDC11AA00000003 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = DCF55B982FDC10DD00D04602 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BEEF00042FDC11AA00000004;
+			remoteInfo = WireTunnelsSplitProxy;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -35,12 +43,24 @@
 			name = "Embed Helper";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BEEF00062FDC11AA00000006 /* Embed System Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(SYSTEM_EXTENSIONS_FOLDER_PATH)";
+			dstSubfolderSpec = 16;
+			files = (
+				BEEF00022FDC11AA00000002 /* com.fmdigitech.WireTunnels.splitproxy in Embed System Extensions */,
+			);
+			name = "Embed System Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		AAAA00022FDC11AA00000002 /* com.fmdigitech.WireTunnels.helper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = com.fmdigitech.WireTunnels.helper; sourceTree = BUILT_PRODUCTS_DIR; };
 		AAAA000F2FDC11AA0000000F /* ToolAnchors/ToolAnchors.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolAnchors/ToolAnchors.generated.swift; sourceTree = BUILT_PRODUCTS_DIR; };
 		DCF55BA02FDC10DD00D04602 /* WireTunnels.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WireTunnels.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BEEF00012FDC11AA00000001 /* com.fmdigitech.WireTunnels.splitproxy */ = {isa = PBXFileReference; explicitFileType = "wrapper.system-extension"; includeInIndex = 0; path = com.fmdigitech.WireTunnels.splitproxy.systemextension; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -50,6 +70,14 @@
 				Info.plist,
 			);
 			target = DCF55B9F2FDC10DD00D04602 /* WireTunnels */;
+		};
+		BEEF00082FDC11AA00000008 /* Exceptions for "WireTunnelsSplitProxy" folder in "WireTunnelsSplitProxy" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				WireTunnelsSplitProxy.entitlements,
+			);
+			target = BEEF00042FDC11AA00000004 /* WireTunnelsSplitProxy */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -70,6 +98,14 @@
 				DC6DAE0E2FFBAB4D00512A94 /* Exceptions for "WireTunnels" folder in "WireTunnels" target */,
 			);
 			path = WireTunnels;
+			sourceTree = "<group>";
+		};
+		BEEF00072FDC11AA00000007 /* WireTunnelsSplitProxy */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				BEEF00082FDC11AA00000008 /* Exceptions for "WireTunnelsSplitProxy" folder in "WireTunnelsSplitProxy" target */,
+			);
+			path = WireTunnelsSplitProxy;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -100,6 +136,7 @@
 				ABCD00112FDC11AA00000001 /* Shared */,
 				DCF55BA22FDC10DD00D04602 /* WireTunnels */,
 				AAAA00012FDC11AA00000001 /* WireTunnelsHelper */,
+				BEEF00072FDC11AA00000007 /* WireTunnelsSplitProxy */,
 				DCF55BA12FDC10DD00D04602 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -109,6 +146,7 @@
 			children = (
 				DCF55BA02FDC10DD00D04602 /* WireTunnels.app */,
 				AAAA00022FDC11AA00000002 /* com.fmdigitech.WireTunnels.helper */,
+				BEEF00012FDC11AA00000001 /* com.fmdigitech.WireTunnels.splitproxy */,
 				AAAA000F2FDC11AA0000000F /* ToolAnchors/ToolAnchors.generated.swift */,
 			);
 			name = Products;
@@ -117,6 +155,27 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		BEEF00042FDC11AA00000004 /* WireTunnelsSplitProxy */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BEEF000A2FDC11AA0000000A /* Build configuration list for PBXNativeTarget "WireTunnelsSplitProxy" */;
+			buildPhases = (
+				BEEF00092FDC11AA00000009 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				BEEF00072FDC11AA00000007 /* WireTunnelsSplitProxy */,
+				ABCD00112FDC11AA00000001 /* Shared */,
+			);
+			name = WireTunnelsSplitProxy;
+			packageProductDependencies = (
+			);
+			productName = WireTunnelsSplitProxy;
+			productReference = BEEF00012FDC11AA00000001 /* com.fmdigitech.WireTunnels.splitproxy */;
+			productType = "com.apple.product-type.system-extension";
+		};
 		AAAA00052FDC11AA00000005 /* WireTunnelsHelper */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = AAAA00082FDC11AA00000008 /* Build configuration list for PBXNativeTarget "WireTunnelsHelper" */;
@@ -149,11 +208,13 @@
 				DCF55B9D2FDC10DD00D04602 /* Frameworks */,
 				DCF55B9E2FDC10DD00D04602 /* Resources */,
 				AAAA000A2FDC11AA0000000A /* Embed Helper */,
+				BEEF00062FDC11AA00000006 /* Embed System Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				AAAA000C2FDC11AA0000000C /* PBXTargetDependency */,
+				BEEF00052FDC11AA00000005 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				ABCD00112FDC11AA00000001 /* Shared */,
@@ -184,6 +245,9 @@
 					DCF55B9F2FDC10DD00D04602 = {
 						CreatedOnToolsVersion = 26.5;
 					};
+					BEEF00042FDC11AA00000004 = {
+						CreatedOnToolsVersion = 26.5;
+					};
 				};
 			};
 			buildConfigurationList = DCF55B9B2FDC10DD00D04602 /* Build configuration list for PBXProject "WireTunnels" */;
@@ -206,6 +270,7 @@
 			targets = (
 				DCF55B9F2FDC10DD00D04602 /* WireTunnels */,
 				AAAA00052FDC11AA00000005 /* WireTunnelsHelper */,
+				BEEF00042FDC11AA00000004 /* WireTunnelsSplitProxy */,
 			);
 		};
 /* End PBXProject section */
@@ -311,6 +376,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BEEF00092FDC11AA00000009 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -318,6 +390,11 @@
 			isa = PBXTargetDependency;
 			target = AAAA00052FDC11AA00000005 /* WireTunnelsHelper */;
 			targetProxy = AAAA000D2FDC11AA0000000D /* PBXContainerItemProxy */;
+		};
+		BEEF00052FDC11AA00000005 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BEEF00042FDC11AA00000004 /* WireTunnelsSplitProxy */;
+			targetProxy = BEEF00032FDC11AA00000003 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -491,7 +568,7 @@
 				CODE_SIGN_ENTITLEMENTS = WireTunnels/WireTunnels.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 48W4Z4X56T;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -507,7 +584,7 @@
 				INFOPLIST_KEY_SUPublicEDKey = "YFTXWuQkChzuy1Zhc2i2oJX3qunpBrIS7JZTWcZFobw=";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fmdigitech.WireTunnels;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -528,7 +605,7 @@
 				CODE_SIGN_ENTITLEMENTS = WireTunnels/WireTunnels.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 17;
 				DEVELOPMENT_TEAM = 48W4Z4X56T;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -544,7 +621,7 @@
 				INFOPLIST_KEY_SUPublicEDKey = "YFTXWuQkChzuy1Zhc2i2oJX3qunpBrIS7JZTWcZFobw=";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.0;
+				MARKETING_VERSION = 1.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.fmdigitech.WireTunnels;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = macosx;
@@ -553,6 +630,50 @@
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		BEEF000B2FDC11AA0000000B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WireTunnelsSplitProxy/WireTunnelsSplitProxy.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 17;
+				DEVELOPMENT_TEAM = 48W4Z4X56T;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = WireTunnelsSplitProxy/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fmdigitech.WireTunnels.splitproxy;
+				PRODUCT_MODULE_NAME = WireTunnelsSplitProxy;
+				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		BEEF000C2FDC11AA0000000C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WireTunnelsSplitProxy/WireTunnelsSplitProxy.entitlements;
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 17;
+				DEVELOPMENT_TEAM = 48W4Z4X56T;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_FILE = WireTunnelsSplitProxy/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.2.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.fmdigitech.WireTunnels.splitproxy;
+				PRODUCT_MODULE_NAME = WireTunnelsSplitProxy;
+				PRODUCT_NAME = "$(PRODUCT_BUNDLE_IDENTIFIER)";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -583,6 +704,15 @@
 			buildConfigurations = (
 				DCF55BAC2FDC10E000D04602 /* Debug */,
 				DCF55BAD2FDC10E000D04602 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BEEF000A2FDC11AA0000000A /* Build configuration list for PBXNativeTarget "WireTunnelsSplitProxy" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BEEF000B2FDC11AA0000000B /* Debug */,
+				BEEF000C2FDC11AA0000000C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

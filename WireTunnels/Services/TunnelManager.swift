@@ -111,6 +111,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     private var runningRouting: [UUID: TunnelRouting] = [:]
     private var routeBypassedFamilies: Set<IPFamily> = []
 
+    let appSplit = AppSplitProxyService()
+
     // MARK: - Initialization
 
     init(commandService: WireGuardCommandService? = nil, networkMonitor: NetworkMonitorService? = nil,
@@ -337,6 +339,9 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             await refreshStatus(reportError: false)
         }
+
+        // Only users of app-based split touch the network extension at launch.
+        if tunnels.contains(where: { !$0.splitApps.isEmpty }) { await refreshAppSplitProxy() }
 
         for tunnel in tunnels where tunnel.inventoryCommand != nil {
             do {
@@ -646,7 +651,11 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 var dnsStrippedTempURL: URL?
                 // Split DNS replaces the system-wide DNS wg-quick would set with
                 // domain-scoped resolvers installed by the helper after connect.
-                if suppressSystemDNS || !liveTunnel.effectiveSplitDNSDomains.isEmpty {
+                if !liveTunnel.splitApps.isEmpty {
+                    let tempURL = try Self.writeAppSplitConfig(from: liveTunnel.configPath)
+                    dnsStrippedTempURL = tempURL
+                    sourcePath = tempURL.path
+                } else if suppressSystemDNS || !liveTunnel.effectiveSplitDNSDomains.isEmpty {
                     let tempURL = try Self.writeConfigWithoutDNS(from: liveTunnel.configPath)
                     dnsStrippedTempURL = tempURL
                     sourcePath = tempURL.path
@@ -689,6 +698,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             }
             if let current = tunnels.first(where: { $0.id == liveTunnel.id }), !current.excludedRoutes.isEmpty {
                 await syncExcludedRoutes(for: current)
+            }
+            if let current = tunnels.first(where: { $0.id == liveTunnel.id }), !current.splitApps.isEmpty {
+                await syncAppSplitRoutes(for: current)
+                await refreshAppSplitProxy()
             }
             await checkIPFamilyRoutes()
             await syncSplitDNSState()
@@ -759,11 +772,16 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
 
     /// Completes an intentional stop, including one made during a network restart.
     private func finalizeStoppedTunnel(_ liveTunnel: Tunnel) async throws {
+        var stoppedAppSplitTunnel = false
         if killSwitchArmedTunnelIDs.contains(liveTunnel.id) {
             await disarmKillSwitch(for: liveTunnel)
         }
         if !liveTunnel.excludedRoutes.isEmpty {
             try? await commandService.syncRoutes(ownerId: liveTunnel.id, entries: [])
+        }
+        if !liveTunnel.splitApps.isEmpty {
+            try? await commandService.syncRoutes(ownerId: liveTunnel.appSplitRouteOwner, entries: [])
+            stoppedAppSplitTunnel = true
         }
         if liveTunnel.scope == .managed {
             do {
@@ -786,6 +804,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         savePersonalTunnelsOnly()
         updateWarnings()
         await syncSplitDNSState()
+        if stoppedAppSplitTunnel { await refreshAppSplitProxy() }
         connectionFeedback.disconnected(liveTunnel.id)
     }
 
@@ -996,6 +1015,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             return
         }
         tunnels = updatedTunnels
+        monitor.forget(tunnelID: liveTunnel.id)
         try? configStorage.deleteConfig(at: URL(fileURLWithPath: liveTunnel.configPath))
         // A chain without one of its legs only keeps the other from joining a new one.
         let remaining = hopChains.filter { $0.hopTunnelID != liveTunnel.id && $0.exitTunnelID != liveTunnel.id }
@@ -1009,6 +1029,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         do {
             try await commandService.deleteManagedTunnel(id: tunnel.id)
             tunnels.removeAll { $0.id == tunnel.id }
+            monitor.forget(tunnelID: tunnel.id)
             updateWarnings()
             log.info("Deleted managed tunnel: \(tunnel.name)")
         } catch {
@@ -1745,6 +1766,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     func updateKillSwitch(for tunnel: Tunnel, enabled: Bool) {
         guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }) else { return }
         guard tunnels[index].scope == .personal else { return }
+        guard !enabled || tunnels[index].splitApps.isEmpty else {
+            errorMessage = "The kill switch cannot be used while this tunnel is limited to chosen apps."
+            return
+        }
         tunnels[index].killSwitchEnabled = enabled
         tunnels[index].updatedAt = Date()
         savePersonalTunnelsOnly()
@@ -2007,6 +2032,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         }
         guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }) else { return }
         guard tunnels[index].scope == .personal else { return }
+        guard routes.isEmpty || tunnels[index].splitApps.isEmpty else {
+            errorMessage = "Bypass routes cannot be used while this tunnel is limited to chosen apps."
+            return
+        }
         guard tunnels[index].inventoryCommand == nil || routes.isEmpty else {
             errorMessage = "Inventory-protected tunnels cannot use bypass routes."
             return
@@ -2056,6 +2085,61 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         }
     }
 
+    func updateSplitApps(for tunnel: Tunnel, apps: [String]) {
+        guard !isTunnelBusy(tunnel.id) else {
+            errorMessage = "Wait for the tunnel operation to finish before changing the apps."
+            return
+        }
+        guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }) else { return }
+        guard tunnels[index].scope == .personal else { return }
+        guard !tunnels[index].isActive else {
+            errorMessage = "Disconnect the tunnel before changing the apps: its routes are set when it connects."
+            return
+        }
+        guard apps.isEmpty || (tunnels[index].inventoryCommand == nil && !tunnels[index].isKillSwitchEnabled
+                               && tunnels[index].excludedRoutes.isEmpty && chain(containing: tunnel.id) == nil) else {
+            errorMessage = "App-based split cannot be combined with the kill switch, inventory protection, bypass routes or a multi-hop chain."
+            return
+        }
+        tunnels[index].splitApps = apps.filter(AppSplit.isValidAppID)
+        tunnels[index].updatedAt = Date()
+        savePersonalTunnelsOnly()
+        Task { await refreshAppSplitProxy() }
+    }
+
+    /// Tells the proxy extension which apps use which tunnel. A chosen app whose tunnel is
+    /// down is blocked, not let out of the normal network.
+    func refreshAppSplitProxy() async {
+        let rules = AppSplit.proxyRules(tunnels.filter { $0.scope == .personal }.map {
+            ($0.splitApps, $0.isActive ? $0.interfaceName : nil, $0.allowedIPs)
+        })
+        await appSplit.apply(rules: rules)
+    }
+
+    /// Gives the tunnel's interface the scoped default routes that only the chosen apps' sockets
+    /// use. The system extension binds those sockets to the interface; nothing else follows them.
+    private func syncAppSplitRoutes(for tunnel: Tunnel) async {
+        guard let interface = tunnel.interfaceName else {
+            log.warning("App-split routes for \(tunnel.name): no interface name yet")
+            return
+        }
+        log.info("App-split routes for \(tunnel.name) on \(interface)")
+        var entries = AppSplit.defaultDestinations.map {
+            RouteEntry(cidr: $0, gateway: nil, interfaceName: interface, scoped: true)
+        }
+        if !tunnel.effectiveSplitDNSDomains.isEmpty {
+            let servers = WireGuardDNS.servers(tunnel.dns).map { $0.trimmingCharacters(in: .whitespaces) }
+            entries += AppSplit.dnsRouteCIDRs(servers: servers, allowedIPs: tunnel.allowedIPs).map {
+                RouteEntry(cidr: $0, gateway: nil, interfaceName: interface)
+            }
+        }
+        do {
+            try await commandService.syncRoutes(ownerId: tunnel.appSplitRouteOwner, entries: entries)
+        } catch {
+            log.warning("Failed to install app-split routes for \(tunnel.name): \(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Multi-hop chains
 
     /// The enabled chain `tunnelID` belongs to, as hop or exit, if any — regardless
@@ -2092,6 +2176,15 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     /// line removed, and returns the temp file's URL. Used to stage a hop chain's hop
     /// leg without letting wg-quick touch system DNS for it — see `connectTunnel`'s
     /// `suppressSystemDNS` parameter for why.
+    /// The staged config of an app-split tunnel: no routes and no DNS, see `AppSplit.rewrite`.
+    private static func writeAppSplitConfig(from configPath: String) throws -> URL {
+        let original = try String(contentsOfFile: configPath, encoding: .utf8)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).conf")
+        try AppSplit.rewrite(original).write(to: tempURL, atomically: true, encoding: .utf8)
+        return tempURL
+    }
+
     private static func writeConfigWithoutDNS(from configPath: String) throws -> URL {
         let original = try String(contentsOfFile: configPath, encoding: .utf8)
         var inInterfaceSection = false

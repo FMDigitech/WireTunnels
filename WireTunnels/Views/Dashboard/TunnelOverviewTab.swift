@@ -19,6 +19,13 @@ struct TunnelOverviewTab: View {
         if !monitor.settings.enabled {
             return (.neutral, "Quality not measured", "Latency and packet loss need the optional probes. Speed and handshake come from the tunnel itself and are always shown.")
         }
+        if monitor.hostOutsideTunnel.contains(tunnel.id) {
+            return (.neutral, "Quality not measured", "\(monitor.settings.destination(for: tunnel.id)) does not go through this tunnel (it is not in its AllowedIPs), so every probe to it would be lost. Choose a host inside the tunnel below, such as the server's tunnel address.")
+        }
+        if monitor.hostIsSilent(tunnel) {
+            let host = monitor.settings.destination(for: tunnel.id)
+            return (.warn, "The host does not answer pings", "\(host.isEmpty ? "The tunnel's server" : host) has not replied to any probe in the last 5 minutes, but WireGuard completed a handshake less than 3 minutes ago, so the tunnel itself works. The host probably blocks pings (ICMP), for example with a firewall. Choose another host inside the tunnel below, or allow ping on it.")
+        }
         guard stats.isMeasured else {
             return (.info, "Measuring…", "The first probes are running. The verdict appears after a few replies.")
         }
@@ -34,6 +41,9 @@ struct TunnelOverviewTab: View {
         let v = verdict
         VStack(alignment: .leading, spacing: 16) {
             Notice(tone: v.tone, title: v.title, message: v.message)
+            if tunnel.isActive && (monitor.hostOutsideTunnel.contains(tunnel.id) || monitor.hostIsSilent(tunnel)) {
+                TunnelHostEditor(tunnel: tunnel)
+            }
             if tunnel.isActive && !monitor.settings.enabled {
                 Button("Turn on monitoring…") { navigation.requestSidebar(.settings) }
                     .buttonStyle(.link)
@@ -111,7 +121,8 @@ struct TunnelOverviewTab: View {
     }
 
     private var probeNote: String {
-        let target = monitor.settings.destination.isEmpty ? "the tunnel's own server" : monitor.settings.destination
+        let host = monitor.settings.destination(for: tunnel.id)
+        let target = host.isEmpty ? "the tunnel's own server" : host
         return "Probes to \(target) every \(monitor.settings.intervalSeconds) s · last 5 min · \(stats.sent) probes"
     }
 
@@ -122,5 +133,51 @@ struct TunnelOverviewTab: View {
         case .disconnected: return .neutral
         case .error: return .bad
         }
+    }
+}
+
+/// Picks the host this tunnel is measured against without leaving the tunnel; saved in Settings › Monitoring › Per tunnel.
+private struct TunnelHostEditor: View {
+    @EnvironmentObject var monitor: LinkQualityMonitor
+    let tunnel: Tunnel
+    @State private var host = ""
+    @State private var message: String?
+
+    private var allowedIPs: [String] { tunnel.allowedIPs + tunnel.inventoryAllowedIPs }
+    private var suggestion: String? {
+        MonitoringSettings.suggestedHost(tunnelAddresses: tunnel.address ?? [], allowedIPs: allowedIPs)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("Host or IP inside this tunnel", text: $host)
+                    .textFieldStyle(.roundedBorder)
+                    .disableAutocorrection(true)
+                    .frame(maxWidth: 260)
+                    .onSubmit { save(host) }
+                Button("Measure this host") { save(host) }
+                    .disabled(host.trimmingCharacters(in: .whitespaces).isEmpty)
+                if let suggestion, suggestion != host.trimmingCharacters(in: .whitespaces) {
+                    Button("Try \(suggestion)") { host = suggestion; save(suggestion) }
+                        .help("The first address of this tunnel's network, usually the server's tunnel address.")
+                }
+            }
+            if let message {
+                Text(message).font(.caption).foregroundStyle(.orange)
+            }
+            Text("Saved for this tunnel only, in Settings › Monitoring › Per tunnel. Other tunnels keep their host.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .onAppear { host = monitor.settings.tunnelDestinations[tunnel.id.uuidString] ?? "" }
+    }
+
+    private func save(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if MonitoringSettings.isOutside([trimmed], allowedIPs: allowedIPs) {
+            message = "\(trimmed) is not in this tunnel's AllowedIPs either, so it cannot be measured through it."
+            return
+        }
+        message = monitor.setHost(trimmed, for: tunnel.id)
     }
 }

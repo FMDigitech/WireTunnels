@@ -1,29 +1,6 @@
 import Foundation
 import Combine
 
-/// What the user chose in Settings › Monitoring. Probes are opt-in: nothing is sent until `enabled`.
-struct MonitoringSettings: Codable, Equatable {
-    var enabled = false
-    /// Empty = ping each tunnel's own server (outside the tunnel); otherwise a host probed through the tunnel.
-    var destination = ""
-    var intervalSeconds = 10
-    var retentionHours = 6
-    var thresholds = QualityThresholds.standard
-
-    var plan: ProbePlan { ProbePlan(intervalSeconds: intervalSeconds, retentionHours: retentionHours) }
-
-    /// Why the settings cannot be applied yet, shown next to the field. nil = valid.
-    var validationMessage: String? {
-        if !ProbePlan.intervals.contains(intervalSeconds) { return "Pick one of the listed intervals." }
-        if !thresholds.isValid { return "Fair limits must be lower than Poor limits." }
-        let host = destination.trimmingCharacters(in: .whitespaces)
-        if !host.isEmpty, host.rangeOfCharacter(from: CharacterSet(charactersIn: " /\\\"'`;&|<>$")) != nil {
-            return "Use a host name or an IP address, nothing else."
-        }
-        return nil
-    }
-}
-
 struct TrafficPoint: Identifiable {
     let id = UUID()
     let time: Date
@@ -59,6 +36,8 @@ final class LinkQualityMonitor: ObservableObject {
     @Published private(set) var traffic: [UUID: [TrafficPoint]] = [:]
     @Published private(set) var events: [TunnelEvent] = []
     @Published private(set) var lastProbeAt: Date?
+    /// Connected tunnels whose monitoring host is an IP their AllowedIPs do not carry; not probed, shown as not measured.
+    @Published private(set) var hostOutsideTunnel: Set<UUID> = []
 
     /// Hands every new event to whoever keeps a history across launches.
     var onEvent: ((TunnelEvent) -> Void)?
@@ -90,6 +69,24 @@ final class LinkQualityMonitor: ObservableObject {
         if !new.enabled { probes = [:] }
         restartProbing()
         return nil
+    }
+
+    /// Sets (or, with an empty host, clears) one tunnel's own monitoring host.
+    @discardableResult
+    func setHost(_ host: String, for tunnelID: UUID) -> String? {
+        var new = settings
+        let host = host.trimmingCharacters(in: .whitespaces)
+        new.tunnelDestinations[tunnelID.uuidString] = host.isEmpty ? nil : host
+        probes[tunnelID] = nil
+        return apply(new)
+    }
+
+    /// Drops a deleted tunnel's own host so it does not linger in the saved settings.
+    func forget(tunnelID: UUID) {
+        guard settings.tunnelDestinations[tunnelID.uuidString] != nil else { return }
+        var new = settings
+        new.tunnelDestinations[tunnelID.uuidString] = nil
+        apply(new)
     }
 
     // MARK: Recording
@@ -142,10 +139,15 @@ final class LinkQualityMonitor: ObservableObject {
         return LinkQualityStats(samples: (probes[tunnelID] ?? []).filter { $0.time >= since })
     }
 
-    /// Not measured unless monitoring is on and the tunnel has live probes.
+    /// Not measured unless monitoring is on and the tunnel has live probes, and not while the host
+    /// ignores pings over a tunnel that still completes handshakes (that is not a poor link).
     func quality(for tunnel: Tunnel) -> QualityLevel {
-        guard settings.enabled, tunnel.isActive else { return .unmeasured }
+        guard settings.enabled, tunnel.isActive, !hostIsSilent(tunnel) else { return .unmeasured }
         return settings.thresholds.level(for: stats(for: tunnel.id))
+    }
+
+    func hostIsSilent(_ tunnel: Tunnel) -> Bool {
+        settings.enabled && tunnel.isActive && stats(for: tunnel.id).hostIsSilent(lastHandshake: tunnel.lastHandshake)
     }
 
     func probeSamples(for tunnelID: UUID, since: Date) -> [ProbeSample] {
@@ -176,36 +178,44 @@ final class LinkQualityMonitor: ObservableObject {
     }
 
     private func probeOnce() async {
-        let destination = settings.destination.trimmingCharacters(in: .whitespaces)
-        let targets: [(UUID, String, String?)] = activeTunnels().compactMap { tunnel in
+        // allowedIPs is set only for a host probed through the tunnel, the case where it may not be carried.
+        let targets: [(UUID, String, String?, [String]?)] = activeTunnels().compactMap { tunnel in
+            let destination = settings.destination(for: tunnel.id)
             if !destination.isEmpty {
                 let bound = tunnel.interfaceName.flatMap { $0.hasPrefix("utun") ? $0 : nil }
-                return (tunnel.id, destination, bound)
+                return (tunnel.id, destination, bound, tunnel.allowedIPs + tunnel.inventoryAllowedIPs)
             }
             guard let endpoint = tunnel.endpoint, let host = InterfaceMatcher.parseEndpoint(endpoint)?.host else { return nil }
-            return (tunnel.id, host, nil)
+            return (tunnel.id, host, nil, nil)
         }
-        let results = await withTaskGroup(of: (UUID, Double?).self) { group in
-            for (id, host, bound) in targets {
+        let results = await withTaskGroup(of: (UUID, Double?, Bool).self) { group in
+            for (id, host, bound, allowedIPs) in targets {
                 group.addTask {
-                    let replies = await Task.detached {
-                        PingService.measureLatency(host: host, count: 1, timeoutSeconds: 2, boundInterface: bound)
+                    await Task.detached {
+                        if let allowedIPs,
+                           MonitoringSettings.isOutside(PingService.ipv4Addresses(of: host), allowedIPs: allowedIPs) {
+                            return (id, nil, true)
+                        }
+                        let replies = PingService.measureLatency(host: host, count: 1, timeoutSeconds: 2, boundInterface: bound)
+                        return (id, replies.first, false)
                     }.value
-                    return (id, replies.first)
                 }
             }
-            var collected: [(UUID, Double?)] = []
+            var collected: [(UUID, Double?, Bool)] = []
             for await result in group { collected.append(result) }
             return collected
         }
+        let outside = Set(results.filter(\.2).map(\.0))
         let now = Date()
         let cutoff = now.addingTimeInterval(-Double(settings.retentionHours) * 3600)
-        for (id, latency) in results {
+        for (id, latency, isOutside) in results where !isOutside {
             var samples = probes[id, default: []]
             samples.append(ProbeSample(time: now, latencyMs: latency))
             if let first = samples.first, first.time < cutoff { samples.removeAll { $0.time < cutoff } }
             probes[id] = samples
         }
+        for id in outside { probes[id] = nil }
+        hostOutsideTunnel = outside
         lastProbeAt = now
     }
 }

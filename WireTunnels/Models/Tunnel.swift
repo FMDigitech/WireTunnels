@@ -118,6 +118,10 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
     /// The user's choice of engine. nil means automatic: decided by the config. Optional in
     /// tunnels.json, so older files and the Windows app (which ignores it) keep working.
     var enginePreference: TunnelEngine?
+    /// Signing identifiers of the apps that use this tunnel while every other app uses the normal
+    /// network (app-based split tunnel). Empty = the tunnel works as usual. Optional in
+    /// tunnels.json, so older files and the Windows app (which ignores it) keep working.
+    var splitApps: [String] = []
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -151,6 +155,7 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
         case managedPolicy
         case engine
         case enginePreference
+        case splitApps
     }
 
     init(name: String, configPath: String) {
@@ -222,6 +227,7 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
         // does not know, must still load: one unreadable value must not drop every tunnel.
         engine = (try? container.decodeIfPresent(TunnelEngine.self, forKey: .engine)) ?? .wireGuard
         enginePreference = try? container.decodeIfPresent(TunnelEngine.self, forKey: .enginePreference)
+        splitApps = try container.decodeIfPresent([String].self, forKey: .splitApps) ?? []
     }
 
     /// Whether the kill switch is armed for this tunnel, regardless of scope —
@@ -231,6 +237,14 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
     /// tunnels, the tunnel's own list otherwise.
     var effectiveSplitDNSDomains: [String] {
         scope == .managed ? (managedPolicy?.splitDNSDomains ?? []) : splitDNSDomains
+    }
+
+    /// Route owner of the app-split default routes: the tunnel's id with one byte changed, so they
+    /// never share a diff with the tunnel's bypass routes, which use the id itself.
+    var appSplitRouteOwner: UUID {
+        var bytes = id.uuid
+        bytes.15 ^= 0xA5
+        return UUID(uuid: bytes)
     }
 
     var isKillSwitchEnabled: Bool {

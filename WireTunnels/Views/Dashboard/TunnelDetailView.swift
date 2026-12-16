@@ -318,6 +318,7 @@ struct TunnelDetailView: View {
                 if tab == .network && !isManaged {
                     // Split Tunnel Exclusions
                     splitTunnelSection
+                    appSplitSection
                 }
 
                 if tab == .network {
@@ -846,6 +847,69 @@ struct TunnelDetailView: View {
                               excludedRoutes.contains(newExcludedRoute.trimmingCharacters(in: .whitespaces)))
             }
         }
+    }
+
+    // MARK: App-based split tunnel
+
+    private var appSplitSection: some View {
+        DetailSection(title: "Only These Apps") {
+            Text("An added app, including the commands run inside it, reaches this tunnel's AllowedIPs through the tunnel, and everything else through your regular connection, like every other app. With 0.0.0.0/0, ::/0 in AllowedIPs, all of the app's traffic goes through the tunnel. While the tunnel is off, the app cannot reach its addresses.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            ForEach(live.splitApps, id: \.self) { id in
+                HStack {
+                    Image(systemName: "app.badge")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(Self.appName(id)).font(.subheadline)
+                        Text(id).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        tunnelManager.updateSplitApps(for: live, apps: live.splitApps.filter { $0 != id })
+                    } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            }
+
+            HStack {
+                Button("Add App…", action: addSplitApp)
+                    .buttonStyle(.bordered)
+                    .disabled(live.isActive)
+                if live.isActive {
+                    Text("Disconnect to change the apps.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !live.splitApps.isEmpty {
+                AppSplitExtensionStatus(service: tunnelManager.appSplit)
+            }
+        }
+    }
+
+    private static func appName(_ id: String) -> String {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+            .map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") } ?? id
+    }
+
+    private func addSplitApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let id = Bundle(url: url)?.bundleIdentifier, AppSplit.isValidAppID(id) else {
+            tunnelManager.errorMessage = "That app has no usable identifier."
+            return
+        }
+        guard !live.splitApps.contains(id) else { return }
+        tunnelManager.updateSplitApps(for: live, apps: live.splitApps + [id])
     }
 
     private func addExcludedRoute() {
@@ -1548,5 +1612,30 @@ private struct QRCodeSheetView: View {
             return
         }
         qrImage = image
+    }
+}
+
+
+/// Whether the proxy extension is installed, with the button that asks macOS to install it.
+private struct AppSplitExtensionStatus: View {
+    @ObservedObject var service: AppSplitProxyService
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch service.state {
+            case .ready:
+                Label("App split is active", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+            case .needsApproval:
+                Label("Allow WireTunnels in System Settings > Privacy & Security", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+            case .failed(let message):
+                Label(message, systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+                Button("Retry") { Task { await service.installExtension() } }
+            case .unknown:
+                Button("Install App Split Extension") { Task { await service.installExtension() } }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .font(.caption)
     }
 }

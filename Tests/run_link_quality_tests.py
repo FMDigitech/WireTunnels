@@ -7,6 +7,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = [
     "WireTunnels/Models/LinkQuality.swift",
+    "WireTunnels/Models/IPSubnet.swift",
+    "WireTunnels/Services/PingService.swift",
     "Tests/LinkQualityTests.swift",
 ]
 

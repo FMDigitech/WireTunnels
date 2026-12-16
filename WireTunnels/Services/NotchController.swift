@@ -18,6 +18,7 @@ final class NotchController: ObservableObject {
     private var current = Mode.hidden
     private var desired = Mode.hidden
     private var isSyncing = false
+    private var needsReset = false
 
     init(tunnelManager: TunnelManager) {
         self.tunnelManager = tunnelManager
@@ -27,9 +28,22 @@ final class NotchController: ObservableObject {
             .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
             .sink { [weak self] in self?.refresh() }
             .store(in: &cancellables)
+        // DynamicNotchKit rebuilds its window on `NSScreen.screens.first` at every screen change, hidden or not and
+        // notch or not: on an external monitor that leaves a black tab. Wait for it, then clean up after it.
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .debounce(for: .milliseconds(600), scheduler: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, notch != nil else { return }
+                needsReset = true
+                refresh()
+            }
+            .store(in: &cancellables)
     }
 
-    private var notchScreen: NSScreen? { NSScreen.screens.first { $0.safeAreaInsets.top > 0 } }
+    /// Only a real notch counts: DynamicNotchKit draws a made-up 300 pt one on any other screen.
+    private var notchScreen: NSScreen? {
+        NSScreen.screens.first { $0.auxiliaryTopLeftArea != nil && $0.auxiliaryTopRightArea != nil }
+    }
 
     private var isWanted: Bool {
         UserDefaults.standard.bool(forKey: "notchEnabled") && tunnelManager.hasActiveTunnels && notchScreen != nil
@@ -54,6 +68,8 @@ final class NotchController: ObservableObject {
             } compactTrailing: {
                 NotchTrailingView(tunnelManager: manager)
             }
+            // Expanded to compact in one step instead of hiding first: closes about 0.25 s sooner.
+            notch?.transitionConfiguration.skipIntermediateHides = true
         }
         startMouseMonitoring()
         if desired != .expanded { desired = restingMode }
@@ -66,7 +82,16 @@ final class NotchController: ObservableObject {
         isSyncing = true
         Task { @MainActor in
             defer { isSyncing = false }
-            while current != desired {
+            while current != desired || needsReset {
+                if needsReset {
+                    needsReset = false
+                    await notch?.hide()
+                    // A hidden notch has no window of its own: this one is the stray one.
+                    notch?.windowController?.close()
+                    notch?.windowController = nil
+                    current = .hidden
+                    continue
+                }
                 let target = desired
                 switch target {
                 case .hidden: await notch?.hide()
@@ -80,10 +105,11 @@ final class NotchController: ObservableObject {
 
     // MARK: - Hover
 
-    /// The notch plus a little room on each side, where the pointer opens the expanded view.
+    /// The notch as drawn, where the pointer opens the expanded view: the compact status sits beside the real
+    /// notch, so leave room for it on each side, and none when nothing is drawn (menu bar icons stay clickable).
     private func triggerRect(on screen: NSScreen) -> NSRect {
         let notchWidth = screen.frame.width - (screen.auxiliaryTopLeftArea?.width ?? 0) - (screen.auxiliaryTopRightArea?.width ?? 0)
-        let width = notchWidth + 180
+        let width = notchWidth + (restingMode == .compact ? 120 : 8)
         return NSRect(x: screen.frame.midX - width / 2, y: screen.frame.maxY - screen.safeAreaInsets.top - 2,
                       width: width, height: screen.safeAreaInsets.top + 2)
     }
@@ -103,12 +129,13 @@ final class NotchController: ObservableObject {
     }
 
     private func pointerMoved() {
-        guard desired != .expanded, let screen = notchScreen,
-              triggerRect(on: screen).contains(NSEvent.mouseLocation) else { return }
+        // Leaving is noticed on the move itself, not on the next timer tick.
+        if desired == .expanded { collapseIfPointerAway(); return }
+        guard let screen = notchScreen, triggerRect(on: screen).contains(NSEvent.mouseLocation) else { return }
         desired = .expanded
         sync()
         collapseTimer?.invalidate()
-        collapseTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
+        collapseTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.collapseIfPointerAway() }
         }
     }

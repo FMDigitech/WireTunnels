@@ -41,4 +41,23 @@ enum PingService {
             return Double(output[range])
         }
     }
+
+    /// The IPv4 addresses `host` resolves to (ping(8) is IPv4 only); an IP literal comes back as is, without DNS.
+    /// Empty when it does not resolve. Blocking — call off the main actor.
+    nonisolated static func ipv4Addresses(of host: String) -> [String] {
+        var hints = addrinfo()
+        hints.ai_family = AF_INET
+        hints.ai_socktype = SOCK_DGRAM
+        var list: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(host, nil, &hints, &list) == 0, let first = list else { return [] }
+        defer { freeaddrinfo(first) }
+        var addresses: [String] = []
+        for info in sequence(first: first, next: { $0.pointee.ai_next }) {
+            var buffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(info.pointee.ai_addr, info.pointee.ai_addrlen, &buffer, socklen_t(buffer.count), nil, 0, NI_NUMERICHOST) == 0 {
+                addresses.append(String(cString: buffer))
+            }
+        }
+        return addresses
+    }
 }
