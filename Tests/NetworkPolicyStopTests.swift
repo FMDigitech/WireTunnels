@@ -218,6 +218,18 @@ struct NetworkPolicyStopTests {
         expect(inventory.protectedInventories == [inventory.tunnels[0].id] && !inventory.tunnels[0].isActive
             && inventory.commandService.started.isEmpty && inventory.failures.isEmpty,
             "A policy stop must keep inventory protection applied before the tunnel goes down")
+
+        let split = StopFixture()
+        split.tunnels[0].scope = .personal
+        split.tunnels[0].managedPolicy = nil
+        split.tunnels[0].splitApps = ["com.example.app"]
+        split.commandService.onStop = { [weak split] in
+            guard let split else { return }
+            expect(split.commandService.clearedRoutes == [split.tunnels[0].appSplitRouteOwner],
+                "App-split routes must go while their interface still exists")
+        }
+        await split.restart()
+        expect(split.commandService.started == ["/private/tmp/runtime.conf"], "An app-split tunnel must restart")
         print("PASS: production policy-veto and ordinary stops finalize protection, managed sessions, and runtime state")
     }
 }

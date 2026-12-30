@@ -1,0 +1,33 @@
+--- a/wg-quick
++++ b/wg-quick
+@@ -552,13 +552,15 @@
+ 	(trap 'monitor_cleanup; exit 0' INT TERM EXIT
+ 	exec >/dev/null 2>&1
+ 	exec 19< <(exec route -n monitor)
+-	local event mpid=$!
++	local event mpid=$! pending=0 drain_until
+ 	# TODO: this should also check to see if the endpoint actually changes
+ 	# in response to incoming packets, and then call set_endpoint_direct_route
+ 	# then too. That function should be able to gracefully cleanup if the
+ 	# endpoints change.
+-	while read -u 19 -r event; do
+-		[[ $event == RTM_* ]] || continue
++	while [[ $pending -eq 1 ]] || read -u 19 -r event; do
++		# RTM_MISS is a failed lookup: no route changed.
++		[[ $pending -eq 1 || ( $event == RTM_* && $event != RTM_MISS* ) ]] || continue
++		pending=0
+ 		holds_interface || break
+ 		ifconfig "$REAL_INTERFACE" >/dev/null 2>&1 || break
+ 		[[ $AUTO_ROUTE4 -eq 1 || $AUTO_ROUTE6 -eq 1 ]] && set_endpoint_direct_route
+@@ -567,6 +569,11 @@
+ 			set_dns
+ 			sleep 2 && ifconfig "$REAL_INTERFACE" >/dev/null 2>&1 && set_dns
+ 		fi
++		# All that changed during this pass needs one more pass, not one per event.
++		drain_until=$((SECONDS + 3))
++		while [[ $SECONDS -lt $drain_until ]] && read -t 1 -u 19 -r event; do
++			[[ $event == RTM_* && $event != RTM_MISS* ]] && pending=1
++		done
+ 	done
+ 	kill $mpid) &
+ 	printf '%s\n' "$!" > "$RUNTIME_DIR/$INTERFACE.monitor"

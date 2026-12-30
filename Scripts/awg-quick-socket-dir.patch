@@ -24,17 +24,17 @@
 -RUNTIME_DIR="/var/run/wireguard"
 +RUNTIME_DIR="/var/run/amneziawg"
  TUNNEL_CLAIM=""
-@@ -155,8 +158,8 @@
- }
- 
+@@ -174,8 +177,8 @@
  del_if() {
+ 	local daemon=""
+ 	[[ -z $REAL_INTERFACE ]] || daemon="$(interface_daemon)"
 -	[[ -z $REAL_INTERFACE ]] || cmd rm -f "/var/run/wireguard/$REAL_INTERFACE.sock"
 -	cmd rm -f "/var/run/wireguard/$INTERFACE.name"
 +	[[ -z $REAL_INTERFACE ]] || cmd rm -f "/var/run/amneziawg/$REAL_INTERFACE.sock"
 +	cmd rm -f "/var/run/amneziawg/$INTERFACE.name"
+ 	[[ ! $daemon =~ ^[0-9]+$ ]] || end_hung_daemon "$daemon"
  }
  
- up_if() {
 @@ -452,7 +455,7 @@
  		[[ -n ${WIRETUNNELS_DNS_TOKEN:-} ]] || return 1
  		# Capture socket identity once; inherited monitors must not adopt a reused utun.

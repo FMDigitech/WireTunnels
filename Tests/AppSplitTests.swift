@@ -38,6 +38,10 @@ struct AppSplitTests {
         check(AppSplit.isRouteAlreadyGone(output: "route: bad interface name", onInterface: true)
               && !AppSplit.isRouteAlreadyGone(output: "route: bad interface name", onInterface: false),
               "a vanished interface is only fine for a route on it")
+        // What `route` prints for a host route on a utun that is gone (#52).
+        check(AppSplit.isRouteAlreadyGone(output: "route: bad address: utun6", onInterface: true)
+              && !AppSplit.isRouteAlreadyGone(output: "route: bad address: utun6", onInterface: false),
+              "a host route on a vanished interface is gone too")
         check(AppSplit.dnsRouteCIDRs(servers: ["10.0.0.1", "1.1.1.1", "lan"], allowedIPs: [" 10.0.0.0/24"]) == ["10.0.0.1/32"],
               "only DNS servers inside AllowedIPs get a route")
 

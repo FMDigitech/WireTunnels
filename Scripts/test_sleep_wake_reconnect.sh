@@ -28,4 +28,9 @@ grep -q 'try await commandService.startTunnel(configPath: configPath)' "$MANAGER
 grep -q 'Lost connection after sleep' "$MANAGER" ||
     { echo "A tunnel that fails to reconnect after wake must surface an error, not a stale connected state" >&2; exit 1; }
 
+# The restart must give an app-split tunnel its routes and proxy rules back on the new interface (#52).
+restart="$(sed -n '/private func restartActiveTunnelInterfaces(/,/^    }$/p' "$MANAGER")"
+grep -q 'await syncAppSplitRoutes(for: tunnel)' <<< "$restart" && grep -q 'await refreshAppSplitProxy()' <<< "$restart" ||
+    { echo "Wake reconnect must refresh app-split routes and proxy rules" >&2; exit 1; }
+
 echo "Sleep/wake reconnect checks passed"

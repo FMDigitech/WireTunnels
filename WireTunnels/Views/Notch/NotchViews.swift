@@ -91,7 +91,9 @@ struct NotchExpandedView: View {
     private func row(_ tunnel: Tunnel) -> some View {
         let samples = tunnelManager.trafficHistory[tunnel.id] ?? []
         return HStack(spacing: 8) {
-            Circle().fill(Color.green).frame(width: 6, height: 6)
+            let unavailable = tunnelManager.connectionStatus(for: tunnel) == .statusUnavailable
+            Circle().fill(unavailable ? Color.orange : Color.green).frame(width: 6, height: 6)
+                .accessibilityLabel(unavailable ? "Status unavailable" : "Connected")
             Text(tunnel.name).font(.caption).lineLimit(1)
             // Quality only when the optional probes have measured it; never a guess.
             let level = monitor.quality(for: tunnel)

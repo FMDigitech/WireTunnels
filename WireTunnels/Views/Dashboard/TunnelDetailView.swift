@@ -433,6 +433,7 @@ struct TunnelDetailView: View {
             case .connecting: StatusPill(text: "Connecting…", tone: .info)
             case .reconnecting: StatusPill(text: "Reconnecting…", tone: .warn)
             case .connectionLost: StatusPill(text: "Connection lost", tone: .bad)
+            case .statusUnavailable: StatusPill(text: "Status unavailable", tone: .warn)
             default:
                 StatusPill(text: live.isActive ? "Connected" : "Not connected", tone: live.isActive ? .good : .neutral)
             }

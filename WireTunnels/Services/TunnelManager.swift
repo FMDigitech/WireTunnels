@@ -341,7 +341,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         }
 
         // Only users of app-based split touch the network extension at launch.
-        if tunnels.contains(where: { !$0.splitApps.isEmpty }) { await refreshAppSplitProxy() }
+        // Not awaited: it waits for the user to allow the extension, and launch must not.
+        if tunnels.contains(where: { !$0.splitApps.isEmpty }) { Task { await refreshAppSplitProxy() } }
 
         for tunnel in tunnels where tunnel.inventoryCommand != nil {
             do {
@@ -562,7 +563,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     }
 
     func connectionStatus(for tunnel: Tunnel) -> TunnelConnectionStatus? {
-        connectionFeedback.status(for: tunnel.id)
+        connectionFeedback.status(for: tunnel.id, isActive: tunnel.isActive)
     }
 
     /// A tunnel nobody asked to stop is down: no alert over the user's work, but a system
@@ -1116,8 +1117,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         let settled = isInitialized && !isLoading && !isShuttingDown
             ? Set(tunnels.filter { $0.isActive && !isTunnelBusy($0.id) }.map(\.id)) : []
         var dropped: [Tunnel] = []
+        let started = ProcessInfo.processInfo.systemUptime
         guard await statusMonitor.refresh() else {
             let detail = statusMonitor.lastErrorDescription ?? "Unknown status error"
+            await reportStatusFailure(startedAt: started)
             guard reportError else {
                 statusFailureReported = true
                 log.info("Status refresh waiting for helper: \(detail); preserving last known tunnel state")
@@ -1133,6 +1136,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             return false
         }
         statusFailureReported = false
+        clearStatusFailure()
         let showRawOutput = UserDefaults.standard.bool(forKey: LogService.showRawOutputPreferenceKey)
         if showRawOutput {
             log.rawOutput("wg show all dump:\n\(statusMonitor.lastRawOutput)")
@@ -1256,6 +1260,26 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         return true
     }
 
+    /// The tunnels keep running and nothing is restarted: on a Mac this slow a reconnect can
+    /// fail and leave the tunnel down.
+    private func reportStatusFailure(startedAt: TimeInterval) async {
+        let active = tunnels.filter(\.isActive).map(\.name)
+        guard !active.isEmpty,
+              connectionFeedback.statusCheckFailed(startedAt: startedAt, now: ProcessInfo.processInfo.systemUptime) else { return }
+        let names = active.joined(separator: ", ")
+        log.warning("Tunnel status unavailable for a minute: \(names) shown as status unavailable")
+        try? await notificationService.postNetworkAlert(
+            title: "Tunnel Status Unavailable",
+            body: "WireTunnels can't check \(names). If sites don't load, disconnect and connect again.")
+    }
+
+    private func clearStatusFailure() {
+        // Published: written only when there is something to clear, not at every poll.
+        guard connectionFeedback.statusFailingSince != nil else { return }
+        if connectionFeedback.statusUnavailable { log.info("Tunnel status available again") }
+        connectionFeedback.clearStatusFailure()
+    }
+
     func startPolling(interval: TimeInterval = 2.0) {
         guard !isShuttingDown else { return }
         pollingTask?.cancel()
@@ -1283,6 +1307,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 if self.hasActiveTunnels {
                     await self.refreshStatus(reportError: false)
                     await self.recoverUnresponsiveTunnels()
+                } else {
+                    self.clearStatusFailure()
                 }
                 tick += 1
                 if tick % managedRefreshEveryNTicks == 0 {
@@ -1328,9 +1354,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         await restartActiveTunnelInterfaces(onlyTunnelIDs: restartGroup(of: tunnel), cause: .user)
     }
 
-    /// Off unless the user turns it on in Settings.
+    /// On unless the user turns it off in Settings: a dead tunnel that reads "connected" also takes
+    /// down the DNS that goes through it.
     private func recoverUnresponsiveTunnels() async {
-        guard UserDefaults.standard.bool(forKey: Self.autoRecoveryKey) else {
+        guard UserDefaults.standard.object(forKey: Self.autoRecoveryKey) as? Bool ?? true else {
             recovery = TunnelRecovery()
             return
         }
@@ -1547,6 +1574,11 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         for tunnel in tunnels where tunnel.isActive && !tunnel.excludedRoutes.isEmpty && isInScope(tunnel.id) {
             await syncExcludedRoutes(for: tunnel)
         }
+        // An app-split tunnel's routes and its proxy rules name the interface too.
+        for tunnel in tunnels where tunnel.isActive && !tunnel.splitApps.isEmpty && isInScope(tunnel.id) {
+            await syncAppSplitRoutes(for: tunnel)
+        }
+        if activeTunnels.contains(where: { !$0.splitApps.isEmpty }) { Task { await refreshAppSplitProxy() } }
         // Same reasoning for hop chains — each leg's interfaceName can change
         // across the restart above, so the host route needs re-deriving too. Left
         // unscoped: a chain's two tunnel IDs aren't worth cross-referencing against
@@ -1618,6 +1650,10 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         log.info("Wake reconnect: restarting \(liveTunnel.name)")
         do {
             if liveTunnel.inventoryCommand != nil { try await protectInventory(liveTunnel) }
+            // While the interface still exists: later its name may belong to another tunnel.
+            if !liveTunnel.splitApps.isEmpty {
+                try? await commandService.syncRoutes(ownerId: liveTunnel.appSplitRouteOwner, entries: [])
+            }
             try await commandService.stopTunnel(configPath: configPath)
             guard !isShuttingDown else { return }
             // Rules can't run while this restart is busy, so apply them here
@@ -2137,6 +2173,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             try await commandService.syncRoutes(ownerId: tunnel.appSplitRouteOwner, entries: entries)
         } catch {
             log.warning("Failed to install app-split routes for \(tunnel.name): \(error.localizedDescription)")
+            await reportDrop(tunnel, message: "Connected, but the chosen apps cannot use this tunnel: \(error.localizedDescription)")
         }
     }
 

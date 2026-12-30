@@ -2,6 +2,37 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
+## 1.2.2 (18) — released 2026-12-30
+
+Bug fixes. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@kuniakil](https://github.com/kuniakil) (#51) for the detailed reports.
+
+### Only These Apps after sleep (#52)
+- After a wake, an address change or a reconnect the tunnel can come back on another `utun`. Its per-app routes and the proxy's rules now follow it; before, only a normal connect set them.
+- The helper no longer gets stuck on a route of an interface that is gone. `route` answers "bad address" there, which was not recognized, so every later route update failed until the helper was restarted. This also affected multi-hop routes.
+- If the per-app routes cannot be set, you get a notification instead of only a log line.
+- Launch no longer waits on "Refreshing tunnel status…" while macOS waits for you to allow the split tunnel extension (possibly #50, not confirmed).
+
+### Connected but no traffic, slow Mac, DNS left behind (#51)
+- **Far less background work with a `DNS` line in the config.** wg-quick's route monitor redid the whole DNS setup twice for every route event, also for failed lookups (`RTM_MISS`), which change nothing, and events queued without limit. Failed lookups are now ignored and a burst of changes takes one pass right away and one after it.
+- **The tunnel's DNS is no longer kept as your own.** If the DNS changed and then went back to the tunnel's while connected, disconnecting left the tunnel's DNS in place.
+- **Reconnect tunnels that stop answering is now on by default** (Settings › Monitoring). If you had set it yourself, your choice is kept.
+- **Disconnect and Connect work while a status check is stuck.** They shared one helper connection with the status poll: they waited behind it, and when the poll timed out it closed the connection and they failed with "Couldn't communicate with a helper application". Each now has its own connection. All three such failures in the reporter's full log come milliseconds after another request's timeout.
+- **"Status unavailable" instead of a false "Connected".** When the tunnel status cannot be read for about a minute, active tunnels show it in the app and the menu bar, with one notification (if enabled). Nothing is restarted: on a Mac this slow a reconnect can fail and leave the tunnel down.
+- **A stuck tunnel is really gone after Disconnect.** `wg-quick down` only removes the tunnel's socket and expects its process to exit. One that no longer answers stayed alive and kept its `utun` and routes, so the next connect came up on another `utun` as "Connected" without traffic. It is now ended after two seconds (`wg-quick-hung-daemon.patch`, also for AmneziaWG). Found by pausing `wireguard-go` on a real connection.
+- What first makes `wg show` stop answering is not known. The full log shows it slowing down, then timing out, on every incident, without a network change.
+
+The helper protocol revision changed, so the helper is replaced.
+
+### Public release notes (draft)
+- Fix: with Only These Apps, the chosen apps could lose the connection after sleep until the helper was restarted (thanks @ziyamamedov, #52)
+- Fix: a tunnel with DNS in its config could keep the Mac busy in the background for hours (thanks @kuniakil, #51)
+- Fix: the tunnel's DNS could stay set after disconnecting (thanks @kuniakil, #51)
+- Fix: Disconnect could fail with "Couldn't communicate with a helper application" when the tunnel status had stopped answering (thanks @kuniakil, #51)
+- Fix: after a tunnel had stopped answering, reconnecting could show "Connected" without any traffic (#51)
+- New: a tunnel whose status cannot be read for about a minute shows "Status unavailable" instead of "Connected", with a notification (thanks @kuniakil, #51)
+- Changed: a tunnel that stops answering is now reconnected automatically; turn it off in Settings > Monitoring
+- Note: existing installs will be prompted to approve the updated privileged helper on first launch after upgrading
+
 ## 1.2.1 (17) — released 2026-12-16
 
 Thanks to [@rumym](https://github.com/rumym) for asking for app-based split tunneling (#5), and to [@calocen](https://github.com/calocen) (Carlos) for the reports, screenshots and patient testing behind the monitoring and notch changes.

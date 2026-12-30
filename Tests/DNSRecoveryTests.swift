@@ -187,6 +187,19 @@ struct DNSRecoveryTests {
             try service.recover()
             precondition(network.values["service-1"]!.dns == original.dns, "Recovery overwrote a manual return to baseline")
         }
+        // The tunnel's own DNS coming back after an outside change is not the user's setting (#51).
+        do {
+            let (network, service) = fixture("own-dns-returns")
+            let a = owner()
+            try connect(network, service, a, aValues)
+            network.values["service-1"]!.dns = []
+            try service.set(owner: a, service: "Wi-Fi", settings: aValues)
+            network.values["service-1"]!.dns = aValues.dns
+            try service.set(owner: a, service: "Wi-Fi", settings: aValues)
+            network.live.removeAll()
+            try service.recover()
+            precondition(network.values["service-1"]!.dns == [], "Disconnect left the tunnel's DNS in place")
+        }
         // Real process death after the setter exercises the write-ahead journal and OS lock release.
         for restoring in [false, true] {
             let directory = root.appendingPathComponent("sigkill-" + String(restoring))

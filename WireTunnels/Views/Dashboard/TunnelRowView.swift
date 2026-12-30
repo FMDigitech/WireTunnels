@@ -48,6 +48,7 @@ struct TunnelRowView: View {
         case .connecting: return ("Connecting", .info)
         case .reconnecting: return ("Reconnecting", .warn)
         case .connectionLost: return ("Connection lost", .bad)
+        case .statusUnavailable: return ("Status unavailable", .warn)
         default:
             // A warning is flagged by the triangle next to the name; it does not change the state.
             return tunnel.isActive ? ("Connected", .good) : ("Not connected", .neutral)

@@ -1,7 +1,7 @@
 import Foundation
 
 enum TunnelConnectionStatus: Equatable {
-    case idle, connected, connecting, reconnecting, connectionLost
+    case idle, connected, connecting, reconnecting, connectionLost, statusUnavailable
 
     var systemImage: String {
         switch self {
@@ -9,6 +9,7 @@ enum TunnelConnectionStatus: Equatable {
         case .connected: return "network"
         case .connecting, .reconnecting: return "arrow.triangle.2.circlepath"
         case .connectionLost: return "exclamationmark.circle"
+        case .statusUnavailable: return "questionmark.circle"
         }
     }
 
@@ -19,13 +20,14 @@ enum TunnelConnectionStatus: Equatable {
         case .connecting: return "Connecting..."
         case .reconnecting: return "Reconnecting..."
         case .connectionLost: return "Connection lost"
+        case .statusUnavailable: return "Status unavailable"
         }
     }
 
     func menuBarImage(hasWarnings: Bool, hasError: Bool) -> String {
         if hasError { return "exclamationmark.octagon" }
         switch self {
-        case .connecting, .reconnecting, .connectionLost: return systemImage
+        case .connecting, .reconnecting, .connectionLost, .statusUnavailable: return systemImage
         case .idle, .connected:
             return hasWarnings ? "exclamationmark.triangle" : systemImage
         }
@@ -36,6 +38,12 @@ enum TunnelConnectionStatus: Equatable {
 struct TunnelConnectionFeedback {
     private var activity: [UUID: TunnelConnectionStatus] = [:]
     private(set) var issues: [UUID: String] = [:]
+    /// Awake time (system uptime) at which the first of the failed status checks in a row began.
+    private(set) var statusFailingSince: TimeInterval?
+    private(set) var statusUnavailable = false
+
+    /// How long the status must stay unreadable before "Connected" can no longer be claimed.
+    static let statusUnavailableAfter: TimeInterval = 60
 
     mutating func begin(_ id: UUID, reconnecting: Bool) {
         activity[id] = reconnecting ? .reconnecting : .connecting
@@ -77,15 +85,32 @@ struct TunnelConnectionFeedback {
         return automatic ? nil : message
     }
 
-    func status(for id: UUID) -> TunnelConnectionStatus? {
-        activity[id] ?? (issues[id] == nil ? nil : .connectionLost)
+    /// True once per outage, when it has lasted long enough to tell the user.
+    mutating func statusCheckFailed(startedAt: TimeInterval, now: TimeInterval) -> Bool {
+        let since = statusFailingSince ?? startedAt
+        statusFailingSince = since
+        guard !statusUnavailable, now - since >= Self.statusUnavailableAfter else { return false }
+        statusUnavailable = true
+        return true
+    }
+
+    mutating func clearStatusFailure() {
+        statusFailingSince = nil
+        statusUnavailable = false
+    }
+
+    func status(for id: UUID, isActive: Bool) -> TunnelConnectionStatus? {
+        if let status = activity[id] { return status }
+        if issues[id] != nil { return .connectionLost }
+        return statusUnavailable && isActive ? .statusUnavailable : nil
     }
 
     func menuBarStatus(hasActiveTunnels: Bool) -> TunnelConnectionStatus {
         if activity.values.contains(.reconnecting) { return .reconnecting }
         if !activity.isEmpty { return .connecting }
         if !issues.isEmpty { return .connectionLost }
-        return hasActiveTunnels ? .connected : .idle
+        guard hasActiveTunnels else { return .idle }
+        return statusUnavailable ? .statusUnavailable : .connected
     }
 
     mutating func retain(tunnelIDs: Set<UUID>) {

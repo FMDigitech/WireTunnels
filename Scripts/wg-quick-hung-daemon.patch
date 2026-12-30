@@ -1,0 +1,31 @@
+--- a/wg-quick
++++ b/wg-quick
+@@ -198,9 +198,28 @@
+ 	del_loop_guard
+ }
+ 
++# Removing its socket is how a tunnel process is told to exit. One that no longer answers never
++# does, and its utun keeps the routes: the next `up` would then connect without any traffic.
++interface_daemon() {
++	/usr/sbin/lsof -t -a -c '/^(wireguard|amneziawg)-go$/' "$RUNTIME_DIR/$REAL_INTERFACE.sock" 2>/dev/null || true
++}
++
++end_hung_daemon() {
++	local attempt
++	for ((attempt = 0; attempt < 20; ++attempt)); do
++		kill -0 "$1" 2>/dev/null || return 0
++		sleep 0.1
++	done
++	echo "[!] The tunnel process of $INTERFACE does not answer; ending it" >&2
++	kill -KILL "$1" 2>/dev/null || true
++}
++
+ del_if() {
++	local daemon=""
++	[[ -z $REAL_INTERFACE ]] || daemon="$(interface_daemon)"
+ 	[[ -z $REAL_INTERFACE ]] || cmd rm -f "/var/run/wireguard/$REAL_INTERFACE.sock"
+ 	cmd rm -f "/var/run/wireguard/$INTERFACE.name"
++	[[ ! $daemon =~ ^[0-9]+$ ]] || end_hung_daemon "$daemon"
+ }
+ 
+ up_if() {

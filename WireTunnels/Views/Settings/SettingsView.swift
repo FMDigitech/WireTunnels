@@ -20,7 +20,7 @@ struct SettingsView: View {
     @AppStorage("notchHoverOnly")    var notchHoverOnly   = false
 
     @State private var category: SettingsCategory = .behavior
-    @AppStorage(TunnelManager.autoRecoveryKey) private var reconnectUnresponsive = false
+    @AppStorage(TunnelManager.autoRecoveryKey) private var reconnectUnresponsive = true
     @State private var showingResetConfirm = false
     @State private var isRedetecting = false
     @ObservedObject private var logService: LogService = .shared

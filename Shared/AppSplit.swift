@@ -48,9 +48,10 @@ nonisolated enum AppSplit {
     }
 
     /// `route delete` output meaning there is nothing left to remove. An interface route dies with
-    /// its interface, and naming that vanished interface is then an error of its own.
+    /// its interface, and naming that vanished interface is then an error of its own: "bad interface
+    /// name" for a scoped route, "bad address" for a host or network route.
     static func isRouteAlreadyGone(output: String, onInterface: Bool) -> Bool {
-        output.contains("not in table") || (onInterface && output.contains("bad interface name"))
+        output.contains("not in table") || (onInterface && (output.contains("bad interface name") || output.contains("bad address")))
     }
 
     /// One tunnel's share of an app's traffic: flows to `ranges` (the tunnel's AllowedIPs) leave

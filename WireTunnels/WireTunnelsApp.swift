@@ -187,7 +187,7 @@ private struct MenuBarIconView: View {
         if monochromeMenuBarIcon { return nil }
         if hasError { return .systemRed }
         if connectionStatus == .connectionLost { return .systemRed }
-        if connectionStatus == .connecting || connectionStatus == .reconnecting { return .systemOrange }
+        if [.connecting, .reconnecting, .statusUnavailable].contains(connectionStatus) { return .systemOrange }
         if hasWarnings { return .systemYellow }
         if hasActive { return .systemGreen }
         return nil

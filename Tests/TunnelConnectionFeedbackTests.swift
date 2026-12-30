@@ -23,35 +23,35 @@ struct TunnelConnectionFeedbackTests {
         }
 
         feedback.begin(first, reconnecting: false)
-        guard feedback.status(for: first) == .connecting else {
+        guard feedback.status(for: first, isActive: true) == .connecting else {
             fatalError("Starting a tunnel must show connection activity")
         }
         let automaticAlert = feedback.failed(first, message: "Synthetic timeout", automatic: true)
         feedback.finish(first)
-        guard automaticAlert == nil, feedback.status(for: first) == .connectionLost else {
+        guard automaticAlert == nil, feedback.status(for: first, isActive: true) == .connectionLost else {
             fatalError("An automatic failure must show a passive warning without an alert")
         }
 
         feedback.begin(first, reconnecting: true)
-        guard feedback.status(for: first) == .reconnecting else {
+        guard feedback.status(for: first, isActive: true) == .reconnecting else {
             fatalError("A retry must show activity instead of the previous failure")
         }
         feedback.connected(first)
         feedback.finish(first)
-        guard feedback.status(for: first) == nil else {
+        guard feedback.status(for: first, isActive: true) == nil else {
             fatalError("Successful recovery must clear the failure indicator")
         }
 
         feedback.begin(first, reconnecting: true)
         feedback.completeConnection(first, isActive: false)
         feedback.finish(first)
-        guard feedback.status(for: first) == .connectionLost else {
+        guard feedback.status(for: first, isActive: true) == .connectionLost else {
             fatalError("A successful command without a confirmed interface must retain a passive warning")
         }
         feedback.begin(first, reconnecting: true)
         feedback.completeConnection(first, isActive: true)
         feedback.finish(first)
-        guard feedback.status(for: first) == nil else {
+        guard feedback.status(for: first, isActive: true) == nil else {
             fatalError("A confirmed interface must clear the recovery warning")
         }
 
@@ -61,7 +61,7 @@ struct TunnelConnectionFeedbackTests {
         }
         feedback.lost(second)
         feedback.disconnected(first)
-        guard feedback.status(for: first) == nil, feedback.status(for: second) == .connectionLost else {
+        guard feedback.status(for: first, isActive: true) == nil, feedback.status(for: second, isActive: true) == .connectionLost else {
             fatalError("An intentional disconnect must clear only that tunnel's failure")
         }
 
@@ -85,14 +85,33 @@ struct TunnelConnectionFeedbackTests {
             fatalError("Deleting a tunnel must remove its stale warning")
         }
         var drops = TunnelConnectionFeedback()
-        guard drops.vanished(first, wasSettled: true, isBusy: false), drops.status(for: first) == .connectionLost else {
+        guard drops.vanished(first, wasSettled: true, isBusy: false), drops.status(for: first, isActive: true) == .connectionLost else {
             fatalError("A tunnel that was up and idle and is gone dropped on its own: notify and warn")
         }
-        guard !drops.vanished(second, wasSettled: true, isBusy: true), drops.status(for: second) == nil else {
+        guard !drops.vanished(second, wasSettled: true, isBusy: true), drops.status(for: second, isActive: true) == nil else {
             fatalError("A tunnel being connected or disconnected is not a drop")
         }
-        guard !drops.vanished(second, wasSettled: false, isBusy: false), drops.status(for: second) == .connectionLost else {
+        guard !drops.vanished(second, wasSettled: false, isBusy: false), drops.status(for: second, isActive: true) == .connectionLost else {
             fatalError("A tunnel not settled before the status (launch, stale status) warns without notifying")
+        }
+        // Issue #51: each status check times out after 30 s while the tunnel still shows Connected.
+        var outage = TunnelConnectionFeedback()
+        guard !outage.statusCheckFailed(startedAt: 100, now: 130), outage.status(for: first, isActive: true) == nil else {
+            fatalError("One failed status check is not an outage")
+        }
+        guard outage.statusCheckFailed(startedAt: 132, now: 162),
+              outage.status(for: first, isActive: true) == .statusUnavailable,
+              outage.status(for: second, isActive: false) == nil,
+              outage.menuBarStatus(hasActiveTunnels: true) == .statusUnavailable,
+              outage.menuBarStatus(hasActiveTunnels: false) == .idle else {
+            fatalError("After a minute without status an active tunnel must not be shown as connected")
+        }
+        guard !outage.statusCheckFailed(startedAt: 164, now: 194) else {
+            fatalError("An outage is notified once")
+        }
+        outage.clearStatusFailure()
+        guard outage.status(for: first, isActive: true) == nil, !outage.statusCheckFailed(startedAt: 300, now: 330) else {
+            fatalError("A status that answers again starts from zero")
         }
         print("PASS: automatic failures stay passive and connection indicators follow recovery")
     }

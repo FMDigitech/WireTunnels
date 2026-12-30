@@ -26,7 +26,7 @@ struct RouteEntry: Codable, Equatable {
 final class WireGuardCommandService {
     nonisolated static let helperMachServiceName = "com.fmdigitech.WireTunnels.helper"
     nonisolated static let expectedHelperVersion = "1.2.0"
-    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-4"
+    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-6"
     private static let helperCheckTimeoutNanoseconds: UInt64 = 3_000_000_000
     private static let keyGenerationTimeoutNanoseconds: UInt64 = 10_000_000_000
     nonisolated private static let operationTimeoutNanoseconds: UInt64 = 30_000_000_000
@@ -188,14 +188,16 @@ final class WireGuardCommandService {
         }
     }
 
+    private func makeConnection() -> NSXPCConnection {
+        let conn = NSXPCConnection(machServiceName: Self.helperMachServiceName, options: .privileged)
+        conn.remoteObjectInterface = NSXPCInterface(with: WireguardHelperProtocol.self)
+        conn.resume()
+        return conn
+    }
+
     private func getHelper() throws -> WireguardHelperProtocol {
         if let injectedHelper { return injectedHelper }
-        if connection == nil {
-            let conn = NSXPCConnection(machServiceName: Self.helperMachServiceName, options: .privileged)
-            conn.remoteObjectInterface = NSXPCInterface(with: WireguardHelperProtocol.self)
-            conn.resume()
-            connection = conn
-        }
+        if connection == nil { connection = makeConnection() }
         guard let helper = proxyWithErrorHandler({ [weak self] error in
             Task { @MainActor in
                 self?.connection = nil
@@ -211,16 +213,20 @@ final class WireGuardCommandService {
         return connection?.remoteObjectProxyWithErrorHandler(handler) as? WireguardHelperProtocol
     }
 
+    /// The helper serves one request at a time per connection, and a timeout closes it. With
+    /// `ownConnection` a request neither waits behind a stuck status poll nor fails with it.
     private func performHelperOperation<T>(
         timeoutDescription: String,
         timeoutNanoseconds: UInt64 = operationTimeoutNanoseconds,
         invalidateOnTimeout: Bool = true,
+        ownConnection: Bool = false,
         invoke: @escaping (
             WireguardHelperProtocol,
             @escaping (Result<T, Error>) -> Void
         ) -> Void
     ) async throws -> T {
-        _ = try getHelper()
+        let own = ownConnection && injectedHelper == nil ? makeConnection() : nil
+        if own == nil { _ = try getHelper() }
         let operationID = String(UUID().uuidString.prefix(8))
         let started = ProcessInfo.processInfo.systemUptime
         let quiet = timeoutDescription == "Refreshing tunnel status" || timeoutDescription == "Reading helper diagnostics"
@@ -232,6 +238,7 @@ final class WireGuardCommandService {
                 guard !hasResumed else { return }
                 hasResumed = true
                 slowTask?.cancel()
+                own?.invalidate()
                 let elapsed = String(format: "%.3f", ProcessInfo.processInfo.systemUptime - started)
                 switch result {
                 case .success:
@@ -254,17 +261,19 @@ final class WireGuardCommandService {
             let timeoutTask = Task { @MainActor [weak self] in
                 try? await AwakeTimeout.wait(nanoseconds: timeoutNanoseconds)
                 guard !Task.isCancelled else { return }
-                if invalidateOnTimeout { self?.invalidateConnection() }
+                if invalidateOnTimeout, own == nil { self?.invalidateConnection() }
                 resume(.failure(CommandError.operationTimedOut(timeoutDescription)))
             }
 
-            guard let proxy = proxyWithErrorHandler({ [weak self] error in
+            let onError: (Error) -> Void = { [weak self] error in
                 Task { @MainActor in
                     timeoutTask.cancel()
-                    self?.connection = nil
+                    if own == nil { self?.connection = nil }
                     resume(.failure(CommandError.connectionInterrupted(error.localizedDescription)))
                 }
-            }) else {
+            }
+            guard let proxy = own.map({ $0.remoteObjectProxyWithErrorHandler(onError) as? WireguardHelperProtocol })
+                ?? proxyWithErrorHandler(onError) else {
                 timeoutTask.cancel()
                 resume(.failure(CommandError.connectionFailed))
                 return
@@ -375,7 +384,7 @@ final class WireGuardCommandService {
     func startTunnel(configPath: String) async throws {
         let name = URL(fileURLWithPath: configPath).lastPathComponent
         do {
-            try await performHelperOperation(timeoutDescription: "Starting tunnel \(name)", timeoutNanoseconds: Self.tunnelOperationTimeoutNanoseconds) { helper, complete in
+            try await performHelperOperation(timeoutDescription: "Starting tunnel \(name)", timeoutNanoseconds: Self.tunnelOperationTimeoutNanoseconds, ownConnection: true) { helper, complete in
                 helper.startTunnel(named: name) { success, errorMessage in
                     complete(success
                         ? .success(())
@@ -392,7 +401,7 @@ final class WireGuardCommandService {
     func stopTunnel(configPath: String) async throws {
         let name = URL(fileURLWithPath: configPath).lastPathComponent
         do {
-            try await performHelperOperation(timeoutDescription: "Stopping tunnel \(name)", timeoutNanoseconds: Self.tunnelOperationTimeoutNanoseconds) { helper, complete in
+            try await performHelperOperation(timeoutDescription: "Stopping tunnel \(name)", timeoutNanoseconds: Self.tunnelOperationTimeoutNanoseconds, ownConnection: true) { helper, complete in
                 helper.stopTunnel(named: name) { success, errorMessage in
                     complete(success
                         ? .success(())

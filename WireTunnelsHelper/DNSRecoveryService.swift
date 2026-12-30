@@ -199,7 +199,12 @@ struct DNSRecoveryService {
                 let target = latestIsProfile && field == .search
                     ? value.baseline
                     : latest.map { field == .dns ? $0.settings.dns : $0.settings.search } ?? value.baseline
-                if current != value.expected && current != value.pending {
+                let isOurs = !current.isEmpty && claims.contains { (field == .dns ? $0.settings.dns : $0.settings.search) == current }
+                if isOurs && current != value.pending {
+                    // A tunnel's own value is never the user's: as a baseline it would outlive the tunnel.
+                    value.expected = current
+                    value.overridden = false
+                } else if current != value.expected && current != value.pending {
                     // Record an external override, rather than later treating a
                     // coincidentally matching old setting as ours again.
                     value.baseline = current

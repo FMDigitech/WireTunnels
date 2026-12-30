@@ -53,6 +53,36 @@ def main():
         runner_fixture.write_text('import Foundation\n' + runner[:runner.index('@MainActor')])
         run_suite(directory, 'mesh-vpn-runner', ['WireTunnels/Models/MeshVPN.swift', str(runner_fixture),
                   'Tests/MeshVPNRunnerTests.swift'])
+        service = (ROOT / 'WireTunnels/Services/WireGuardCommandService.swift').read_text()
+        operation = service[service.index('    private func getHelper()'):service.index('    func helperVersion()')]
+        stop_call = service[service.index('    func stopTunnel('):]
+        assert 'ownConnection: true' in stop_call[:stop_call.index('helper.stopTunnel')]
+        connection_fixture = directory / 'HelperConnectionFixture.swift'
+        connection_fixture.write_text('''import Foundation
+@MainActor final class Service {
+    nonisolated private static let operationTimeoutNanoseconds: UInt64 = 700_000_000
+    private var connection: NSXPCConnection?
+    private let injectedHelper: WireguardHelperProtocol? = nil
+    private let endpoint: NSXPCListenerEndpoint
+    init(endpoint: NSXPCListenerEndpoint) { self.endpoint = endpoint }
+    private func makeConnection() -> NSXPCConnection {
+        let conn = NSXPCConnection(listenerEndpoint: endpoint)
+        conn.remoteObjectInterface = NSXPCInterface(with: WireguardHelperProtocol.self)
+        conn.resume()
+        return conn
+    }
+    func invalidateConnection() { connection?.invalidate(); connection = nil }
+    func poll() async throws {
+        try await performHelperOperation(timeoutDescription: "poll") { helper, complete in helper.status { _ in complete(.success(())) } }
+    }
+    func stop() async throws {
+        try await performHelperOperation(timeoutDescription: "stop", timeoutNanoseconds: 5_000_000_000, ownConnection: true) { helper, complete in
+            helper.stop { _ in complete(.success(())) }
+        }
+    }
+''' + operation + '}\n')
+        run_suite(directory, 'helper-connection', ['WireTunnels/Services/AwakeTimeout.swift', str(connection_fixture),
+                  'Tests/HelperConnectionTests.swift'], flags=('-parse-as-library',))
         run_suite(directory, 'ipv6-service',['WireTunnelsHelper/IPv6ServiceRegistrar.swift',
                   'Tests/IPv6ServiceRegistrarTests.swift'])
         run_suite(directory, 'kill-switch-rules', ['Shared/KillSwitchEntry.swift', 'Tests/KillSwitchRulesTests.swift'])
@@ -134,6 +164,8 @@ def main():
         subprocess.run(['python3', str(ROOT / 'Tests/test_wg_quick_dns.py')], check=True)
         subprocess.run(['python3', str(ROOT / 'Tests/test_wg_quick_dns_recovery.py')], check=True)
         subprocess.run(['python3', str(ROOT / 'Tests/test_wg_quick_loop_guard.py')], check=True)
+        subprocess.run(['python3', str(ROOT / 'Tests/test_wg_quick_event_burst.py')], check=True)
+        subprocess.run(['python3', str(ROOT / 'Tests/test_wg_quick_hung_daemon.py')], check=True)
         run_suite(directory, 'status', [status_model,
                   'WireTunnels/Services/StatusMonitorService.swift', 'Tests/StatusMonitorTests.swift'])
         run_suite(directory, 'duplication', [

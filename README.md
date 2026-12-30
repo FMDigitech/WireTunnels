@@ -74,6 +74,13 @@ WireTunnels is a signed and notarized `.dmg` for macOS 14 (Sonoma) or later, on 
 
 ---
 
+## What's new in 1.2.2
+
+* **Only These Apps survives sleep.** The chosen apps keep working when the tunnel comes back on another interface. Reported by [@ziyamamedov](https://github.com/ziyamamedov) (#52).
+* **Less background work and clean DNS.** A tunnel with DNS in its config no longer keeps the Mac busy, and its DNS is removed when you disconnect. Reported by [@kuniakil](https://github.com/kuniakil) (#51).
+* **Tunnels that stop answering reconnect by themselves.** On by default; Settings › Monitoring turns it off.
+* **No more false "Connected".** If the tunnel status cannot be read for about a minute, the app says "Status unavailable" and notifies you. Disconnect works even then. Reported by [@kuniakil](https://github.com/kuniakil) (#51).
+
 ## What's new in 1.2.1
 
 * **Split tunnel by app.** Pick the apps that use a tunnel; every other app keeps your regular connection. Commands run inside a chosen app are included. Requested by [@rumym](https://github.com/rumym) (#5).

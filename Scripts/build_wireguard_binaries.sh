@@ -42,6 +42,8 @@ WG_QUICK_EXTRA_PATCHES=(
     "${SRCROOT}/Scripts/wg-quick-dns-recovery.patch"
     "${SRCROOT}/Scripts/wg-quick-loop-guard.patch"
     "${SRCROOT}/Scripts/wg-quick-interface-claim.patch"
+    "${SRCROOT}/Scripts/wg-quick-event-burst.patch"
+    "${SRCROOT}/Scripts/wg-quick-hung-daemon.patch"
 )
 # awg-quick gets the same chain, then this one: its own socket directory, and awg for wg.
 AWG_QUICK_PATCH="${SRCROOT}/Scripts/awg-quick-socket-dir.patch"

@@ -39,9 +39,28 @@ final class AppSplitProxyService: NSObject, ObservableObject {
         }
     }
 
+    private var queuedRules: [String: [AppSplit.Rule]]?
+    private var applying: Task<Void, Never>?
+
+    /// One change at a time, and only the latest rules: an earlier call may still be waiting for the
+    /// user to allow the extension, and must not then put back rules for an old interface.
+    func apply(rules: [String: [AppSplit.Rule]]) async {
+        queuedRules = rules
+        if applying == nil {
+            applying = Task {
+                while let next = queuedRules {
+                    queuedRules = nil
+                    await applyNow(rules: next)
+                }
+                applying = nil
+            }
+        }
+        await applying?.value
+    }
+
     /// Sets the apps the extension routes. An empty list stops the proxy and disables it, so
     /// it never keeps blocking apps nobody chose any more.
-    func apply(rules: [String: [AppSplit.Rule]]) async {
+    private func applyNow(rules: [String: [AppSplit.Rule]]) async {
         do {
             let managers = try await NETransparentProxyManager.loadAllFromPreferences()
             guard !rules.isEmpty else {
