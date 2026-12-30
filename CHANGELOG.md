@@ -2,20 +2,20 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
-## Unreleased
+## 1.2.2 (19) — released 2026-12-30
 
-- **Inventory AllowedIPs can be used without the block.** "Block these addresses outside this VPN" is on by default, as before. Turned off, the inventory still adds routes and AllowedIPs, but its destinations stay reachable over the normal connection or another VPN while the tunnel is down.
-- The helper protocol revision changed, so the helper is replaced.
+Bug fixes and one new option. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@kuniakil](https://github.com/kuniakil) (#51) for the detailed reports, and to [@chocholom](https://github.com/chocholom) for two contributions (#53, #54).
 
-## 1.2.2 (18) — released 2026-12-30
+Build 18 was released on 2026-12-30 and withdrawn the same day: the app still expected helper 1.2.0 while the helper reports 1.2.2, so it treated its own helper as stale at every launch (found and fixed by @chocholom, #54). `Scripts/check_release_build.sh`, run before making the DMG, now fails when the two versions differ in the source.
 
-Bug fixes. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@kuniakil](https://github.com/kuniakil) (#51) for the detailed reports.
+### Inventory AllowedIPs without the block (#53)
+- **"Block these addresses outside this VPN"** is on by default, as before. Turned off, the inventory still adds routes and AllowedIPs, but its destinations stay reachable over the normal connection or another VPN while the tunnel is down.
 
 ### Only These Apps after sleep (#52)
 - After a wake, an address change or a reconnect the tunnel can come back on another `utun`. Its per-app routes and the proxy's rules now follow it; before, only a normal connect set them.
 - The helper no longer gets stuck on a route of an interface that is gone. `route` answers "bad address" there, which was not recognized, so every later route update failed until the helper was restarted. This also affected multi-hop routes.
 - If the per-app routes cannot be set, you get a notification instead of only a log line.
-- Launch no longer waits on "Refreshing tunnel status…" while macOS waits for you to allow the split tunnel extension (possibly #50, not confirmed).
+- Launch, connect and disconnect no longer wait while macOS waits for you to allow the split tunnel extension; the app could stay on "Refreshing tunnel status…" (possibly #50, not confirmed). The chosen apps are set up once you allow it.
 
 ### Connected but no traffic, slow Mac, DNS left behind (#51)
 - **Far less background work with a `DNS` line in the config.** wg-quick's route monitor redid the whole DNS setup twice for every route event, also for failed lookups (`RTM_MISS`), which change nothing, and events queued without limit. Failed lookups are now ignored and a burst of changes takes one pass right away and one after it.
@@ -29,6 +29,8 @@ Bug fixes. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@
 The helper protocol revision changed, so the helper is replaced.
 
 ### Public release notes (draft)
+- New: Inventory AllowedIPs can add routes without blocking those addresses outside the VPN; the block stays on by default (thanks @chocholom, #53)
+- Fix: the first 1.2.2 build could reinstall its helper at every launch (thanks @chocholom, #54)
 - Fix: with Only These Apps, the chosen apps could lose the connection after sleep until the helper was restarted (thanks @ziyamamedov, #52)
 - Fix: a tunnel with DNS in its config could keep the Mac busy in the background for hours (thanks @kuniakil, #51)
 - Fix: the tunnel's DNS could stay set after disconnecting (thanks @kuniakil, #51)

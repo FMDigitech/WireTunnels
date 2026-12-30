@@ -21,10 +21,14 @@ final class AppSplitProxyService: NSObject, ObservableObject {
     @Published private(set) var state: State = .unknown
     private let log = Logger(subsystem: "com.fmdigitech.WireTunnels", category: "app-split")
     private var pendingInstall: CheckedContinuation<Void, Error>?
+    /// Called when the user allows the extension after `installExtension()` has already returned.
+    var onApproved: (() -> Void)?
 
-    /// Asks macOS to install (or update) the extension. Returns when the user has allowed it.
+    /// Asks macOS to install (or update) the extension. Returns when it is active, or as soon as
+    /// macOS asks the user to allow it: launch and connect must not wait for that answer.
     func installExtension() async {
-        guard pendingInstall == nil else { return }
+        // A request still waiting for the user stays open; a second one would supersede it.
+        guard pendingInstall == nil, state != .needsApproval else { return }
         do {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
                 pendingInstall = continuation
@@ -33,7 +37,7 @@ final class AppSplitProxyService: NSObject, ObservableObject {
                 request.delegate = self
                 OSSystemExtensionManager.shared.submitRequest(request)
             }
-            state = .ready
+            if state != .needsApproval { state = .ready }
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -75,6 +79,7 @@ final class AppSplitProxyService: NSObject, ObservableObject {
             // Asks macOS to install the extension; it returns at once when it is already active.
             await installExtension()
             if case .failed = state { return }
+            if state == .needsApproval { return }
             let manager = managers.first ?? NETransparentProxyManager()
             let proto = NETunnelProviderProtocol()
             proto.providerBundleIdentifier = Self.extensionID
@@ -118,20 +123,33 @@ extension AppSplitProxyService: OSSystemExtensionRequestDelegate {
     }
 
     nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-        Task { @MainActor in self.state = .needsApproval }
-    }
-
-    nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
         Task { @MainActor in
+            self.state = .needsApproval
             self.pendingInstall?.resume()
             self.pendingInstall = nil
         }
     }
 
+    nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        Task { @MainActor in
+            if let pending = self.pendingInstall {
+                self.pendingInstall = nil
+                pending.resume()
+            } else if self.state == .needsApproval {
+                self.state = .ready
+                self.onApproved?()
+            }
+        }
+    }
+
     nonisolated func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         Task { @MainActor in
-            self.pendingInstall?.resume(throwing: error)
-            self.pendingInstall = nil
+            if let pending = self.pendingInstall {
+                self.pendingInstall = nil
+                pending.resume(throwing: error)
+            } else {
+                self.state = .failed(error.localizedDescription)
+            }
         }
     }
 }

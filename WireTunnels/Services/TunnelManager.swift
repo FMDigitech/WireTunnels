@@ -161,6 +161,9 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         self.networkMonitor.onLocalAddressChange = { [weak self] in
             self?.networkChangeScheduler.schedule(addressChanged: true)
         }
+        appSplit.onApproved = { [weak self] in
+            Task { await self?.refreshAppSplitProxy() }
+        }
         Task { await initialize() }
     }
 

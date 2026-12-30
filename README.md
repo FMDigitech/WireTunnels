@@ -80,6 +80,7 @@ WireTunnels is a signed and notarized `.dmg` for macOS 14 (Sonoma) or later, on 
 * **Less background work and clean DNS.** A tunnel with DNS in its config no longer keeps the Mac busy, and its DNS is removed when you disconnect. Reported by [@kuniakil](https://github.com/kuniakil) (#51).
 * **Tunnels that stop answering reconnect by themselves.** On by default; Settings › Monitoring turns it off.
 * **No more false "Connected".** If the tunnel status cannot be read for about a minute, the app says "Status unavailable" and notifies you. Disconnect works even then. Reported by [@kuniakil](https://github.com/kuniakil) (#51).
+* **Inventory without the block.** Inventory AllowedIPs can add routes only, and leave those addresses reachable outside the VPN. The block stays on by default. Contributed by [@chocholom](https://github.com/chocholom) (#53).
 
 ## What's new in 1.2.1
 
