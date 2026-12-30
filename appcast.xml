@@ -8,6 +8,36 @@
         <description>WireTunnels update feed</description>
         <language>en</language>
         <item>
+            <title>Version 1.2.2</title>
+            <pubDate>Wed, 30 Dec 2026 00:00:00 +0000</pubDate>
+            <sparkle:version>19</sparkle:version>
+            <sparkle:shortVersionString>1.2.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Fix: with Only These Apps, the chosen apps could lose the connection after sleep until the helper was restarted (thanks @ziyamamedov, #52)</li>
+                    <li>Fix: a tunnel with DNS in its config could keep the Mac busy in the background for hours (thanks @kuniakil, #51)</li>
+                    <li>Fix: the tunnel's DNS could stay set after disconnecting (thanks @kuniakil, #51)</li>
+                    <li>Fix: Disconnect could fail with "Couldn't communicate with a helper application" when the tunnel status had stopped answering (thanks @kuniakil, #51)</li>
+                    <li>Fix: after a tunnel had stopped answering, reconnecting could show "Connected" without any traffic (#51)</li>
+                    <li>Fix: the first 1.2.2 build could reinstall its helper at every launch (thanks @chocholom, #54)</li>
+                    <li>New: a tunnel whose status cannot be read for about a minute shows "Status unavailable" instead of "Connected", with a notification (thanks @kuniakil, #51)</li>
+                    <li>New: Inventory AllowedIPs can add routes without blocking those addresses outside the VPN; the block stays on by default (thanks @chocholom, #53)</li>
+                    <li>Changed: a tunnel that stops answering is now reconnected automatically; turn it off in Settings &gt; Monitoring</li>
+                </ul>
+                <p><strong>Notes</strong></p>
+                <ul>
+                    <li>Existing installs will be prompted to approve the updated privileged helper on first launch after upgrading</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/FMDigitech/WireTunnels/releases/download/v1.2.2/WireTunnels-1.2.2.dmg"
+                sparkle:edSignature="Z1W0sdly2bRLfy4HeDS8nxl2vl2qXrgqZR0xdK1+zqL3Y1jKZ3AHwIWt/fOJWs2MmRmFMc6vB7vJtiKEqR8IAA=="
+                length="25152921"
+                type="application/octet-stream"
+            />
+        </item>
+        <item>
             <title>Version 1.2.1</title>
             <pubDate>Wed, 16 Dec 2026 00:00:00 +0000</pubDate>
             <sparkle:version>17</sparkle:version>
