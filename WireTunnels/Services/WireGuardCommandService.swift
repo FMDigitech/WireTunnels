@@ -26,7 +26,7 @@ struct RouteEntry: Codable, Equatable {
 final class WireGuardCommandService {
     nonisolated static let helperMachServiceName = "com.fmdigitech.WireTunnels.helper"
     nonisolated static let expectedHelperVersion = "1.2.0"
-    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-6"
+    nonisolated static let expectedHelperProtocolRevision = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-6-inventory-block-option"
     private static let helperCheckTimeoutNanoseconds: UInt64 = 3_000_000_000
     private static let keyGenerationTimeoutNanoseconds: UInt64 = 10_000_000_000
     nonisolated private static let operationTimeoutNanoseconds: UInt64 = 30_000_000_000

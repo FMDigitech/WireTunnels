@@ -6,6 +6,7 @@ final class InventoryHelperFixture: NSObject, WireguardHelperProtocol {
     var events: [String] = []
     var pendingReply: ((Bool, String?) -> Void)?
     var pauseInventory = false
+    var inventoryFailures = 0
     var active = false
     var config: ParsedConfig?
     var generation: UUID?
@@ -109,6 +110,7 @@ final class InventoryHelperFixture: NSObject, WireguardHelperProtocol {
                 guard generation == decoded.generation else { reply(false, "stale"); return }
                 allowedIPs = try IPPrefix.normalized(decoded.staticPrefixes + decoded.discoveredPrefixes)
             }
+            if inventoryFailures > 0 { inventoryFailures -= 1; reply(false, "stored, then failed"); return }
             if pauseInventory { pendingReply = reply } else { reply(true, nil) }
         } catch { reply(false, error.localizedDescription) }
     }
@@ -221,9 +223,37 @@ extension InventoryRoutingTests {
         try check(helper.events.first == "protect" && helper.events.contains("stop"), "real disconnect closes protection before stopping")
         try check(!manager.tunnels[0].isActive && helper.requests.last?.action == .protect, "disconnect cancels pending inventory")
 
+        try check(helper.requests.allSatisfy { $0.blocksOutsideTunnel == true }, "blocking is the default")
+        try await manager.updateInventoryCommand(for: manager.tunnels[0], command: command, blocksOutsideTunnel: false)
+        try check(helper.requests.last?.blocksOutsideTunnel == false && !repository.load()[0].inventoryBlocksOutsideTunnel, "the first save without blocking reaches the helper and disk")
+        for failures in [1, 2] {
+            helper.requests = []; helper.inventoryFailures = failures
+            do {
+                try await manager.updateInventoryCommand(for: manager.tunnels[0], command: command)
+                throw InventoryError.operation("FAILED: a failed helper change was accepted")
+            } catch let error where !error.localizedDescription.hasPrefix("FAILED") {
+                try check(error.localizedDescription.contains("stored, then failed"), "the original failure is reported")
+            }
+            try check(manager.unconfirmedInventories.contains(tunnel.id) == (failures == 2), "only an unrestored policy is unconfirmed")
+            try check(helper.requests.map(\.blocksOutsideTunnel) == [true, false] && !manager.tunnels[0].inventoryBlocksOutsideTunnel, "a failed change puts the saved policy back in the helper")
+        }
+        // Adopted from an external start: a failed refresh confirms nothing.
+        manager.tunnels[0].isActive = true
+        manager.tunnels[0].inventoryCommand = InventoryCommand(executable: "/usr/bin/false", arguments: [])
+        await manager.refreshInventory(for: tunnel)
+        try check(manager.unconfirmedInventories.contains(tunnel.id) && manager.inventoryErrors[tunnel.id] != nil, "a failed refresh keeps the unconfirmed state")
+        manager.tunnels[0].isActive = false; manager.tunnels[0].inventoryCommand = command
+        helper.events = []; helper.requests = []
+        await manager.connectTunnel(manager.tunnels[0])
+        try await waitUntil { helper.events.filter { $0 == "apply" }.count == 2 && !manager.refreshingInventories.contains(tunnel.id) }
+        await manager.disconnectTunnel(manager.tunnels[0])
+        try check(!manager.unconfirmedInventories.contains(tunnel.id), "a policy the helper accepted is confirmed")
+        try check(!manager.tunnels[0].isActive && helper.requests.count == 4 && helper.requests.allSatisfy { $0.blocksOutsideTunnel == false }, "connect, refresh and disconnect all carry the option")
+
         // Removal is authorized by the root policy ID, independently of the private key file.
         try FileManager.default.removeItem(at: file)
         try await manager.updateInventoryCommand(for: manager.tunnels[0], command: nil)
         try check(helper.requests.last?.action == .remove && repository.load()[0].inventoryCommand == nil, "missing config cannot trap persistent protection")
+        try check(manager.tunnels[0].inventoryBlocksOutsideTunnel, "disabling returns the block option to its default")
     }
 }

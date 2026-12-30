@@ -17,6 +17,8 @@ nonisolated struct InventoryRoutingRequest: Codable {
     var staticPrefixes: [String]
     var discoveredPrefixes: [String]
     var useCachedInventory: Bool? = nil
+    /// nil in policies saved before the option existed; those keep blocking.
+    var blocksOutsideTunnel: Bool? = nil
 
     static func removal(ownerID: UUID) -> Self {
         Self(action: .remove, ownerID: ownerID, generation: UUID(), configName: "",

@@ -16,6 +16,7 @@ final class InventoryRoutingService {
         var ownedRoutes: [String] = []
         var interfaceIndex: UInt32?
         var pendingPrefixes: [String]?
+        var blocks: Bool { request.blocksOutsideTunnel ?? true }
     }
     typealias Run = (URL, [String], String?) throws -> String
     private let file: URL
@@ -43,16 +44,21 @@ final class InventoryRoutingService {
         let old = records.first { $0.request.ownerID == input.ownerID }
         guard old == nil || old?.uid == uid else { throw InventoryError.operation("Inventory policy belongs to another user") }
         let others = records.filter { $0.request.ownerID != input.ownerID }
+        // Without a block before or after this change, the firewall is left alone.
+        let changesGuard = input.action != .remove && input.blocksOutsideTunnel != false || old?.blocks == true
+        func updateGuard(_ records: [Record], purge: [String] = []) throws {
+            if changesGuard { try installGuard(records, purge: purge) }
+        }
         if input.action == .remove {
             do {
                 if let old, let live = matchingInterface(old) {
                     for value in old.ownedRoutes { try route(false, IPPrefix(value), live) }
                 }
-                try installGuard(others)
+                try updateGuard(others)
                 try save(others)
             } catch {
                 try? save(records)
-                try? installGuard(records)
+                try? updateGuard(records)
                 throw error
             }
             return
@@ -87,12 +93,12 @@ final class InventoryRoutingService {
         if request.action == .protect {
             record.request.action = .protect
             do {
-                try installGuard(others + [record], purge: effective)
+                try updateGuard(others + [record], purge: record.blocks ? effective : [])
                 try save(others + [record])
             } catch {
                 // A failed first enable must not leave an orphan policy behind.
                 try? save(records)
-                try? installGuard(records)
+                try? updateGuard(records)
                 throw error
             }
             if let old, let live = matchingInterface(old) {
@@ -125,7 +131,7 @@ final class InventoryRoutingService {
         var added: [String] = [], removed: [String] = []
         var peerChanged = false
         do {
-            try installGuard(others + [transition], purge: newlyProtected)
+            try updateGuard(others + [transition], purge: record.blocks ? newlyProtected : [])
             for value in wanted.subtracting(owned).sorted() {
                 try route(true, IPPrefix(value), live)
                 added.append(value)
@@ -141,7 +147,7 @@ final class InventoryRoutingService {
             record.ownedRoutes = wanted.sorted(); record.pendingPrefixes = nil
             record.request.action = .apply
             try save(others + [record])
-            try installGuard(others + [record])
+            try updateGuard(others + [record])
         } catch {
             let originalError = error
             var rollbackFailed = false
@@ -165,13 +171,15 @@ final class InventoryRoutingService {
                 transition.ownedRoutes = retained.union(removed).sorted()
                 records = others + [transition]
             }
-            do { try save(records); try installGuard(records) }
+            do { try save(records); try updateGuard(records) }
             catch {
                 transition.request.action = .protect
-                try? installGuard(others + [transition])
+                try? updateGuard(others + [transition])
                 throw InventoryError.operation("Inventory update failed and recovery is incomplete; reconnect the tunnel before retrying")
             }
-            if rollbackFailed { throw InventoryError.operation("Inventory update failed; destinations remain blocked until the tunnel reconnects") }
+            if rollbackFailed { throw InventoryError.operation(record.blocks
+                ? "Inventory update failed; destinations remain blocked until the tunnel reconnects"
+                : "Inventory update failed; reconnect the tunnel to restore its routes") }
             throw originalError
         }
     }
@@ -181,22 +189,23 @@ final class InventoryRoutingService {
         var records = try load()
         guard !records.isEmpty else { return }
         for i in records.indices { records[i].request.action = .protect }
-        try installGuard(records, purge: try records.flatMap(guardedPrefixes))
+        try installGuard(records, purge: try records.filter(\.blocks).flatMap(guardedPrefixes))
         try save(records)
     }
 
     func reconcileInterfaces() throws {
         Self.lock.lock(); defer { Self.lock.unlock() }
         var records = try load()
-        var changed = false
+        var changed = false, blockChanged = false
         for i in records.indices where records[i].request.action == .apply {
             if matchingInterface(records[i]) == nil {
                 records[i].request.action = .protect
                 changed = true
+                if records[i].blocks { blockChanged = true }
             }
         }
         if changed {
-            try installGuard(records)
+            if blockChanged { try installGuard(records) }
             try save(records)
         }
     }
@@ -235,7 +244,9 @@ final class InventoryRoutingService {
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 
-    private func installGuard(_ records: [Record], purge: [String] = []) throws {
+    /// Policies that do not block keep their cache and routes, but get no PF rules.
+    private func installGuard(_ allRecords: [Record], purge: [String] = []) throws {
+        let records = allRecords.filter(\.blocks)
         let pf = URL(fileURLWithPath: "/sbin/pfctl")
         if records.isEmpty { _ = try run(pf, ["-a", Self.anchor, "-F", "all"], nil); return }
         let main = try run(pf, ["-sr"], nil)

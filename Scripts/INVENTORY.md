@@ -26,9 +26,18 @@ The saved `.conf` stays the source of the static prefixes and is not rewritten.
 Live AllowedIPs, extra routes, and the last successful inventory are updated
 together. A failed command keeps the last good inventory and reports an error.
 
-Static and cached destinations are blocked outside their designated VPN by PF,
+**Block these addresses outside this VPN** is on by default and is described below.
+Turn it off to use the inventory for routing only: the command still runs and its
+routes and AllowedIPs are still applied, but no firewall rules are installed. While
+the tunnel is down, its destinations then use the normal connection or another VPN,
+so traffic to them can leave the Mac outside this tunnel. Switching it off and saving
+removes an existing block at once. The kill switch is a separate setting, and
+inventory tunnels must have disjoint destinations with either choice.
+
+With blocking on, static and cached destinations are blocked outside their designated VPN by PF,
 including during refresh, disconnect, and app quit. Protection remains installed
-until **Disable and Remove Protection** is selected while disconnected. The helper
+until, while disconnected, **Disable and Remove Protection** is selected or the
+command is saved with blocking off. The helper
 restores blocked policies when it starts at system boot. This is not a pre-boot
 firewall: there can be a boot interval before the helper starts. Addresses never
 seen before cannot be blocked in advance unless covered by a static prefix.
@@ -37,7 +46,8 @@ WireGuard transport can reconnect without allowing ordinary apps to bypass it.
 The helper watches interface changes even after the app quits. A missing interface,
 changed WireGuard identity, or reused interface name closes the VPN exception.
 
-Use the standard macOS `com.apple/*` PF filter anchor. A missing anchor is an error;
+Use the standard macOS `com.apple/*` PF filter anchor. A missing anchor is an error
+while blocking is on;
 WireTunnels does not replace the system firewall configuration. Custom firewall
 rules or another administrator changing PF can interfere with protection. Inventory
 commands currently support personal, single-peer tunnels, without bypass routes or
