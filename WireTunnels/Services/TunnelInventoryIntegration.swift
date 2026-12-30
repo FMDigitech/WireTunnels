@@ -12,10 +12,12 @@ extension TunnelManager {
             configName: URL(fileURLWithPath: tunnel.configPath).lastPathComponent,
             localPublicKey: local, peerPublicKey: peer,
             staticPrefixes: try IPPrefix.normalized(parsed.allowedIPs),
-            discoveredPrefixes: discovered ?? tunnel.inventoryAllowedIPs)
+            discoveredPrefixes: discovered ?? tunnel.inventoryAllowedIPs,
+            blocksOutsideTunnel: tunnel.inventoryBlocksOutsideTunnel)
     }
 
-    func updateInventoryCommand(for tunnel: Tunnel, command: InventoryCommand?) async throws {
+    func updateInventoryCommand(for tunnel: Tunnel, command: InventoryCommand?,
+                                blocksOutsideTunnel: Bool = true) async throws {
         guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }), tunnels[index].scope == .personal,
               !tunnels[index].isActive, !isTunnelBusy(tunnel.id), !refreshingInventories.contains(tunnel.id) else {
             throw InventoryError.operation("Disconnect this personal tunnel before changing its inventory command")
@@ -34,24 +36,40 @@ extension TunnelManager {
         defer { connectingTunnels.remove(tunnel.id) }
         inventoryGenerations[tunnel.id] = UUID()
         let previous = tunnels[index]
-        let request = try inventoryRequest(tunnels[index], action: command == nil ? .remove : .protect)
-        try await commandService.updateInventoryRouting(request)
+        var updated = previous
+        updated.inventoryBlocksOutsideTunnel = blocksOutsideTunnel
+        let request = try inventoryRequest(updated, action: command == nil ? .remove : .protect)
+        do { try await commandService.updateInventoryRouting(request) }
+        catch {
+            // The helper may have stored the change before it failed or its reply was lost.
+            await restoreInventoryPolicy(previous)
+            throw error
+        }
         guard let index = tunnels.firstIndex(where: { $0.id == tunnel.id }), !tunnels[index].isActive else {
             try? await commandService.updateInventoryRouting(.removal(ownerID: tunnel.id))
             throw InventoryError.staleOperation
         }
         tunnels[index].inventoryCommand = command
+        tunnels[index].inventoryBlocksOutsideTunnel = blocksOutsideTunnel
         if command == nil { tunnels[index].inventoryAllowedIPs = []; tunnels[index].inventoryUpdatedAt = nil }
         tunnels[index].updatedAt = Date()
         do { try saveInventoryTunnels() }
         catch {
             tunnels[index] = previous
-            if let rollback = try? inventoryRequest(previous, action: previous.inventoryCommand == nil ? .remove : .protect) {
-                try? await commandService.updateInventoryRouting(rollback)
-            }
+            await restoreInventoryPolicy(previous)
             throw error
         }
         inventoryErrors.removeValue(forKey: tunnel.id)
+        unconfirmedInventories.remove(tunnel.id)
+    }
+
+    /// Puts the saved policy back in the helper after a failed change.
+    private func restoreInventoryPolicy(_ previous: Tunnel) async {
+        do {
+            try await commandService.updateInventoryRouting(
+                inventoryRequest(previous, action: previous.inventoryCommand == nil ? .remove : .protect))
+            unconfirmedInventories.remove(previous.id)
+        } catch { unconfirmedInventories.insert(previous.id) }
     }
 
     func protectInventory(_ tunnel: Tunnel) async throws {
@@ -60,6 +78,7 @@ extension TunnelManager {
         if let task = inventoryTasks[tunnel.id] { _ = try? await task.value }
         let current = tunnels.first(where: { $0.id == tunnel.id }) ?? tunnel
         try await commandService.updateInventoryRouting(inventoryRequest(current, action: .protect))
+        unconfirmedInventories.remove(tunnel.id)
     }
 
     func applyCachedInventory(_ tunnel: Tunnel) async throws {

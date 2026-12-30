@@ -33,6 +33,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     @Published private(set) var connectionFeedback = TunnelConnectionFeedback()
     @Published var refreshingInventories: Set<UUID> = []
     @Published var inventoryErrors: [UUID: String] = [:]
+    /// Tunnels whose policy in the helper may differ from the saved one, until the helper accepts it again.
+    @Published var unconfirmedInventories: Set<UUID> = []
     var inventoryGenerations: [UUID: UUID] = [:]
     var inventoryTasks: [UUID: Task<[String], Error>] = [:]
     let currentUserIsAdministrator = TunnelManager.currentUserIsAdministrator()

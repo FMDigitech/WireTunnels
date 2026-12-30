@@ -23,13 +23,16 @@ private final class NetworkFixture {
     var supportsAnchor = true
     var states = ""
     var interfaceIndex: UInt32 = 123
+    var interfaces: [UUID: InventoryLiveInterface] = [:]
     lazy var service = InventoryRoutingService(file: directory.appendingPathComponent("policies.json"), expectedUID: getuid(), localAddresses: { ["10.1.2.3"] },
         run: { [unowned self] _, arguments, input in
             if arguments == ["-sr"] { return self.supportsAnchor ? "anchor \"com.apple/*\" all" : "" }
             if arguments.contains("-f") { self.rules = input ?? ""; self.ruleHistory.append(self.rules); self.events.append("guard") }
+            if arguments.contains("-F") { self.rules = ""; self.events.append("flush") }
             if arguments.contains("-k") { self.events.append("kill " + arguments.joined(separator: " ")) }
             return arguments == ["-ss"] ? self.states : ""
-        }, resolve: { [unowned self] _ in
+        }, resolve: { [unowned self] request in
+            if let live = self.interfaces[request.ownerID] { return live }
             guard self.reachable else { throw InventoryError.staleOperation }
             return InventoryLiveInterface(name: "utun123", endpointHost: "198.51.100.1", endpointPort: 51820, index: self.interfaceIndex)
         }, updatePeer: { [unowned self] _, _, prefixes in
@@ -61,6 +64,7 @@ struct InventoryRoutingTests {
         try policies()
         try failures()
         try refreshRollback()
+        try optionalBlocking()
         try firewallInteraction()
         try interfaceReuse()
         try bulkPolicies()
@@ -174,6 +178,80 @@ struct InventoryRoutingTests {
         try check(f.records().isEmpty, "owner can remove policy without keys or a config file")
     }
 
+    static func optionalBlocking() throws {
+        let f = NetworkFixture(); var request = f.request()
+        f.states = "all tcp 10.1.2.3:52000 -> 203.0.113.1:443 ESTABLISHED:ESTABLISHED\nall tcp 10.1.2.3:52001 -> 192.0.2.1:443 ESTABLISHED:ESTABLISHED"
+        try f.service.perform(request, uid: getuid())
+        request.action = .apply; request.discoveredPrefixes = ["203.0.113.1"]
+        try f.service.perform(request, uid: getuid())
+        request.action = .protect; request.generation = UUID()
+        try f.service.perform(request, uid: getuid())
+        try check(f.rules.contains("203.0.113.1/32"), "a policy without the option keeps blocking")
+
+        // Switching off lifts the block at once and needs no PF layout.
+        f.supportsAnchor = false; f.events = []; f.ruleHistory = []
+        request.blocksOutsideTunnel = false; request.discoveredPrefixes = []; request.generation = UUID()
+        try f.service.perform(request, uid: getuid())
+        try check(f.rules.isEmpty && f.events.contains("flush"), "switching blocking off removes the rules")
+        try check(f.records()[0].request.discoveredPrefixes == ["203.0.113.1/32"], "switching blocking off keeps the cache")
+        request.action = .apply; request.discoveredPrefixes = ["203.0.113.1"]
+        try f.service.perform(request, uid: getuid())
+        request.discoveredPrefixes = ["203.0.113.2"]
+        try f.service.perform(request, uid: getuid())
+        try check(f.events.contains("remove 203.0.113.1/32") && f.events.contains("add 203.0.113.2/32") && f.peerPrefixes == ["192.0.2.0/24", "203.0.113.2/32"], "routes and AllowedIPs still follow the inventory")
+        f.failRemoval = "203.0.113.2/32"
+        request.discoveredPrefixes = ["203.0.113.3"]
+        try rejects { try f.service.perform(request, uid: getuid()) }
+        f.failRemoval = nil
+        try check(f.records()[0].request.discoveredPrefixes == ["203.0.113.2/32"], "failed refresh keeps the last good inventory")
+        f.interfaceIndex = 456
+        try f.service.reconcileInterfaces()
+        f.interfaceIndex = 123
+        request.action = .protect; request.generation = UUID()
+        try f.service.perform(request, uid: getuid())
+        try f.service.restoreProtection()
+        try check(f.ruleHistory.isEmpty && f.events.filter { $0 == "flush" }.count == 2 && !f.events.contains(where: { $0.hasPrefix("kill ") }), "no block or state kill on connect, refresh, interface loss, disconnect or helper restart")
+
+        // Another tunnel's block is independent, and its restart purge skips this tunnel.
+        f.supportsAnchor = true; f.events = []
+        var blocking = f.request(); blocking.staticPrefixes = ["198.51.100.0/24"]
+        try f.service.perform(blocking, uid: getuid())
+        try f.service.restoreProtection()
+        try check(f.rules.contains("198.51.100.0/24") && !f.rules.contains("192.0.2.0/24") && f.rules.components(separatedBy: "block drop").count == 2, "only the blocking tunnel gets rules")
+        try check(!f.events.contains(where: { $0.hasPrefix("kill ") }), "another tunnel's block leaves these connections alone")
+        // Both connected on their own interfaces, stored in either order.
+        for routingFirst in [true, false] {
+            let m = NetworkFixture()
+            var routing = m.request(), blocked = m.request()
+            routing.blocksOutsideTunnel = false; blocked.staticPrefixes = ["198.51.100.0/24"]
+            m.interfaces[routing.ownerID] = .init(name: "utun7", endpointHost: "203.0.113.70", endpointPort: 7, index: 7)
+            m.interfaces[blocked.ownerID] = .init(name: "utun8", endpointHost: "203.0.113.80", endpointPort: 8, index: 8)
+            for var item in routingFirst ? [routing, blocked] : [blocked, routing] {
+                try m.service.perform(item, uid: getuid())
+                item.action = .apply
+                try m.service.perform(item, uid: getuid())
+            }
+            try m.service.reconcileInterfaces()
+            try check(m.rules == """
+                pass quick on lo0 all
+                table <inventory_0> { 198.51.100.0/24 }
+                pass out quick proto udp to 203.0.113.80 port 8 user root no state
+                block drop out quick on ! utun8 to <inventory_0>
+
+                """, "the blocking tunnel keeps its own table, endpoint and interface")
+            m.events = []; m.supportsAnchor = false
+            routing.action = .apply; routing.discoveredPrefixes = ["203.0.113.9"]
+            try m.service.perform(routing, uid: getuid())
+            routing.action = .protect; routing.generation = UUID()
+            try m.service.perform(routing, uid: getuid())
+            try m.service.perform(.removal(ownerID: routing.ownerID), uid: getuid())
+            try check(!m.events.contains("guard") && !m.events.contains("flush"), "a routing-only tunnel never touches another tunnel's firewall rules")
+        }
+        request.blocksOutsideTunnel = true; request.generation = UUID()
+        try f.service.perform(request, uid: getuid())
+        try check(f.rules.contains("192.0.2.0/24") && f.rules.contains("203.0.113.2/32") && f.events.contains("kill -k 10.1.2.3 -k 192.0.2.1"), "switching blocking on restores protection")
+    }
+
     static func firewallInteraction() throws {
         let f = NetworkFixture(); var request = f.request()
         request.staticPrefixes = ["10.0.0.0/8"]
@@ -244,6 +322,10 @@ struct InventoryRoutingTests {
         let encoder = JSONEncoder(), decoder = JSONDecoder()
         let legacy = try decoder.decode(Tunnel.self, from: encoder.encode(tunnel))
         try check(legacy.inventoryCommand == nil && legacy.inventoryAllowedIPs.isEmpty, "existing metadata loads with no inventory")
+        var json = try JSONSerialization.jsonObject(with: encoder.encode(tunnel)) as! [String: Any]
+        json.removeValue(forKey: "inventoryBlocksOutsideTunnel")
+        try check(decoder.decode(Tunnel.self, from: JSONSerialization.data(withJSONObject: json)).inventoryBlocksOutsideTunnel, "existing metadata keeps blocking")
+        tunnel.inventoryBlocksOutsideTunnel = false
         tunnel.inventoryCommand = InventoryCommand(executable: "/usr/bin/python3", arguments: ["/example.py", "https://inventory.example.com/"])
         tunnel.inventoryAllowedIPs = ["192.0.2.4/30"]; tunnel.inventoryUpdatedAt = Date()
         try check(decoder.decode(Tunnel.self, from: encoder.encode(tunnel)) == tunnel, "command and successful cache round trip")

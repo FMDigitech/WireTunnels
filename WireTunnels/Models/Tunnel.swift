@@ -106,6 +106,8 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
     var inventoryCommand: InventoryCommand?
     var inventoryAllowedIPs: [String] = []
     var inventoryUpdatedAt: Date?
+    /// Whether inventory destinations are blocked outside this tunnel, also while it is down.
+    var inventoryBlocksOutsideTunnel = true
     var lastHandshake: Date?
     var rxBytes: Int64
     var txBytes: Int64
@@ -144,7 +146,7 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
         case publicKey
         case localPublicKey
         case speedTestURL
-        case inventoryCommand, inventoryAllowedIPs, inventoryUpdatedAt
+        case inventoryCommand, inventoryAllowedIPs, inventoryUpdatedAt, inventoryBlocksOutsideTunnel
         case lastHandshake
         case rxBytes
         case txBytes
@@ -215,6 +217,7 @@ struct Tunnel: Identifiable, Codable, Equatable, Hashable {
         inventoryCommand = try container.decodeIfPresent(InventoryCommand.self, forKey: .inventoryCommand)
         inventoryAllowedIPs = try container.decodeIfPresent([String].self, forKey: .inventoryAllowedIPs) ?? []
         inventoryUpdatedAt = try container.decodeIfPresent(Date.self, forKey: .inventoryUpdatedAt)
+        inventoryBlocksOutsideTunnel = try container.decodeIfPresent(Bool.self, forKey: .inventoryBlocksOutsideTunnel) ?? true
         lastHandshake = try container.decodeIfPresent(Date.self, forKey: .lastHandshake)
         rxBytes = try container.decode(Int64.self, forKey: .rxBytes)
         txBytes = try container.decode(Int64.self, forKey: .txBytes)

@@ -2,6 +2,11 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
+## Unreleased
+
+- **Inventory AllowedIPs can be used without the block.** "Block these addresses outside this VPN" is on by default, as before. Turned off, the inventory still adds routes and AllowedIPs, but its destinations stay reachable over the normal connection or another VPN while the tunnel is down.
+- The helper protocol revision changed, so the helper is replaced.
+
 ## 1.2.2 (18) — released 2026-12-30
 
 Bug fixes. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@kuniakil](https://github.com/kuniakil) (#51) for the detailed reports.
