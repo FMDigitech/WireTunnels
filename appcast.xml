@@ -8,6 +8,31 @@
         <description>WireTunnels update feed</description>
         <language>en</language>
         <item>
+            <title>Version 1.2.3</title>
+            <pubDate>Thu, 31 Dec 2026 00:00:00 +0000</pubDate>
+            <sparkle:version>20</sparkle:version>
+            <sparkle:shortVersionString>1.2.3</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+                <ul>
+                    <li>Fix: on a busy Mac, macOS could slow down the helper and the tunnels it runs; they now get the same priority as an app (thanks @kuniakil, #51)</li>
+                    <li>Fix: Disconnect could wait for minutes behind repeated checks of the bundled WireGuard tools (thanks @kuniakil, #51)</li>
+                    <li>Fix: Disconnect now works while a tunnel is reconnecting (#51)</li>
+                </ul>
+                <p><strong>Notes</strong></p>
+                <ul>
+                    <li>Existing installs may be prompted to approve the updated privileged helper on first launch after upgrading</li>
+                    <li>After upgrading, disconnect and reconnect any tunnel that is still up, so that it runs with the new priority</li>
+                </ul>
+            ]]></description>
+            <enclosure
+                url="https://github.com/FMDigitech/WireTunnels/releases/download/v1.2.3/WireTunnels-1.2.3.dmg"
+                sparkle:edSignature="0KKrNdAwUOVWbh6tBwUd/UBO+PUsxPuzCaJXBQ5hHLJbSk3WZE4lpbUPW7XiKkJ8BmuZnktiJ8A73IyDdtE3DQ=="
+                length="25158108"
+                type="application/octet-stream"
+            />
+        </item>
+        <item>
             <title>Version 1.2.2</title>
             <pubDate>Wed, 30 Dec 2026 00:00:00 +0000</pubDate>
             <sparkle:version>19</sparkle:version>
