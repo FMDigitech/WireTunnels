@@ -74,6 +74,11 @@ WireTunnels is a signed and notarized `.dmg` for macOS 14 (Sonoma) or later, on 
 
 ---
 
+## What's new in 1.2.3
+
+* **Tunnels keep their priority on a busy Mac.** macOS could slow down the helper and the tunnels it runs; they now get the same priority as an app. Reported by [@kuniakil](https://github.com/kuniakil) (#51).
+* **Disconnect no longer waits behind repeated checks**, and it works while a tunnel is reconnecting (#51).
+
 ## What's new in 1.2.2
 
 * **Only These Apps survives sleep.** The chosen apps keep working when the tunnel comes back on another interface. Reported by [@ziyamamedov](https://github.com/ziyamamedov) (#52).

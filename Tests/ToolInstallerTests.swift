@@ -94,6 +94,31 @@ struct ToolInstallerTests {
         fails("A symlinked bin/ must not verify") { try linkedInstaller.verifyInstalled() }
         fails("Unknown tools must be rejected") { try installer.verifyInstalled(["sh"]) }
 
+        // An unchanged tool is not hashed again at every call, but any change to it is still found,
+        // even one that keeps its size and modification date (#51).
+        let largeSource = root.appendingPathComponent("large", isDirectory: true)
+        try FileManager.default.createDirectory(at: largeSource, withIntermediateDirectories: true)
+        let large = largeSource.appendingPathComponent("wg")
+        FileManager.default.createFile(atPath: large.path, contents: nil)
+        let sparse = try FileHandle(forWritingTo: large)
+        try sparse.truncate(atOffset: 256 * 1024 * 1024)
+        try sparse.close()
+        let largeBin = root.appendingPathComponent("large-system/bin", isDirectory: true)
+        let largeInstaller = ToolInstaller(
+            tools: [ToolInstaller.Tool(name: "wg", check: .sha256(try ToolInstaller.sha256(of: large)))],
+            source: { largeSource }, binDirectory: largeBin, owner: owner)
+        try largeInstaller.ensureInstalled()
+        let hashing = try ContinuousClock().measure { _ = try ToolInstaller.sha256(of: large) }
+        let repeated = try ContinuousClock().measure { try largeInstaller.verifyInstalled() }
+        precondition(repeated < hashing / 5, "An unchanged tool must not be hashed again")
+        let installed = largeBin.appendingPathComponent("wg")
+        let date = try FileManager.default.attributesOfItem(atPath: installed.path)[.modificationDate]!
+        let tampering = try FileHandle(forWritingTo: installed)
+        try tampering.write(contentsOf: Data([1]))
+        try tampering.close()
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: installed.path)
+        fails("A changed tool with the same size and date must not verify") { try largeInstaller.verifyInstalled() }
+
         // Code signatures are checked against the requirement, not just for validity.
         let signed = root.appendingPathComponent("signed", isDirectory: true)
         try FileManager.default.createDirectory(at: signed, withIntermediateDirectories: true)

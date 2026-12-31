@@ -107,6 +107,8 @@ grep -q 'requireRegularFile(destination' "$TOOL_INSTALLER" ||
     fail "staged tools must be rejected unless they are regular files"
 grep -q 'kSecCSStrictValidate' "$TOOL_INSTALLER" ||
     fail "tool signatures must be validated strictly"
+grep -q 'union(.noNetworkAccess)' "$TOOL_INSTALLER" ||
+    fail "tool signature checks must not wait for the network: DNS may go through a dead tunnel"
 grep -q 'requireProtected(directory' "$TOOL_INSTALLER" ||
     fail "installed tool directories must be root-owned and not writable by others"
 [ -f "$ANCHOR_SCRIPT" ] || fail "missing tool anchor generator"

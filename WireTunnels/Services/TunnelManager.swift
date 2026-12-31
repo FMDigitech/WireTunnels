@@ -89,6 +89,13 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
     /// True while a connect, a disconnect or an inventory change runs for the tunnel.
     func isTunnelBusy(_ id: UUID) -> Bool { connectingTunnels.contains(id) || disconnectingTunnels.contains(id) }
     var connectingTunnels: Set<UUID> = []
+    /// The part of `connectingTunnels` that is a restart of a running tunnel.
+    private var reconnectingTunnels: Set<UUID> = []
+    /// Restarting tunnels the user asked to disconnect; the restart removes the ones it leaves down.
+    private var stopRequests: Set<UUID> = []
+
+    /// A restart can be ended with Disconnect, unlike a first connect.
+    func canStopReconnect(_ tunnel: Tunnel) -> Bool { tunnel.isActive && reconnectingTunnels.contains(tunnel.id) }
     private var connectingChains: Set<UUID> = []
     private var statusFailureReported = false
     /// Raw managed-tunnel snapshot from the last successful `loadManagedTunnels()`
@@ -742,6 +749,19 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             log.warning(message)
             await reportTunnelFailure(liveTunnel, message: message, automatic: isAutoDisconnect)
             return false
+        }
+        // Disconnect wins over a restart: it ends down, or is stopped below as soon as it is over (#51).
+        if !isAutoDisconnect, reconnectingTunnels.contains(liveTunnel.id),
+           liveTunnel.managedPolicy?.usersCanDisconnect != false {
+            guard stopRequests.insert(liveTunnel.id).inserted else { return false }
+            networkMonitor.userDidDisconnect(liveTunnel.id)
+            log.info("Disconnect \(liveTunnel.name): requested during a reconnect")
+            while reconnectingTunnels.contains(liveTunnel.id) { try? await Task.sleep(nanoseconds: 50_000_000) }
+            guard stopRequests.remove(liveTunnel.id) != nil else {
+                await checkIPFamilyRoutes()
+                if !isShuttingDown { try? await notificationService.postDisconnected(tunnelName: liveTunnel.name) }
+                return true
+            }
         }
         guard !connectingTunnels.contains(liveTunnel.id), !disconnectingTunnels.contains(liveTunnel.id) else { return false }
         disconnectingTunnels.insert(liveTunnel.id)
@@ -1645,9 +1665,11 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             return
         }
         connectingTunnels.insert(liveTunnel.id)
+        reconnectingTunnels.insert(liveTunnel.id)
         connectionFeedback.begin(liveTunnel.id, reconnecting: true)
         defer {
             connectingTunnels.remove(liveTunnel.id)
+            reconnectingTunnels.remove(liveTunnel.id)
             connectionFeedback.finish(liveTunnel.id)
         }
 
@@ -1660,10 +1682,20 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 try? await commandService.syncRoutes(ownerId: liveTunnel.appSplitRouteOwner, entries: [])
             }
             try await commandService.stopTunnel(configPath: configPath)
+            // The helper runs one start or stop at a time: let another tunnel's Disconnect go first.
+            while !disconnectingTunnels.isEmpty, !stopRequests.contains(liveTunnel.id), !isShuttingDown, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
             guard !isShuttingDown else { return }
             // Rules can't run while this restart is busy, so apply them here
             // instead of bringing back a tunnel the current network should stop.
             let current = tunnels.first(where: { $0.id == liveTunnel.id }) ?? liveTunnel
+            if stopRequests.contains(current.id) {
+                log.info("Wake reconnect: \(current.name) left disconnected, as requested")
+                try await finalizeStoppedTunnel(current)
+                stopRequests.remove(current.id)
+                return
+            }
             let usersCanDisconnect = current.scope != .managed || current.managedPolicy?.usersCanDisconnect != false
             // Chain legs stop only through the chain controls, as in disconnectTunnel.
             let isChainLeg = activeOrBusyChain(containing: current.id) != nil
@@ -1696,6 +1728,8 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
                 savePersonalTunnelsOnly()
                 updateWarnings()
             }
+            // The waiting Disconnect tries its own stop and reports that result.
+            guard !stopRequests.contains(liveTunnel.id) else { return }
             let lead = cause == .system ? "Lost connection after sleep" : "Could not reconnect"
             let message = killSwitchArmedTunnelIDs.contains(liveTunnel.id)
                 ? "\(lead) - kill switch is blocking traffic until it reconnects."
@@ -2381,7 +2415,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
         connectingChains.insert(chain.id)
         defer { connectingChains.remove(chain.id) }
 
-        if let exit = tunnels.first(where: { $0.id == chain.exitTunnelID }), exit.isActive {
+        if let exit = tunnels.first(where: { $0.id == chain.exitTunnelID }), exit.isActive || reconnectingTunnels.contains(exit.id) {
             guard await disconnectTunnel(exit) else { return false }
         }
         do {
@@ -2390,7 +2424,7 @@ final class TunnelManager: ObservableObject, TunnelShutdownClient {
             errorMessage = "Unable to remove the multi-hop route: \(error.localizedDescription)"
             return false
         }
-        if let hop = tunnels.first(where: { $0.id == chain.hopTunnelID }), hop.isActive {
+        if let hop = tunnels.first(where: { $0.id == chain.hopTunnelID }), hop.isActive || reconnectingTunnels.contains(hop.id) {
             guard await disconnectTunnel(hop) else { return false }
         }
         let name = { (id: UUID) in self.tunnels.first { $0.id == id }?.name ?? "?" }

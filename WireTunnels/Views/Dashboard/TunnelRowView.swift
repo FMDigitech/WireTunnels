@@ -77,7 +77,7 @@ struct TunnelRowView: View {
         isProcessing
             || tunnelManager.isShuttingDown
             || tunnelManager.connectionStatus(for: tunnel) == .connecting
-            || tunnelManager.connectionStatus(for: tunnel) == .reconnecting
+            || (tunnelManager.connectionStatus(for: tunnel) == .reconnecting && !tunnelManager.canStopReconnect(tunnel))
             || (!tunnel.isActive && !tunnelManager.canConnectTunnels)
             || (tunnel.scope == .managed && tunnel.isActive && tunnel.managedPolicy?.usersCanDisconnect == false)
             || (tunnel.scope == .managed && !tunnel.isActive && tunnel.managedPolicy?.usersCanConnect == false)

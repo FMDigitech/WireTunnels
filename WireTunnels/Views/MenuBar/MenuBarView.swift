@@ -22,7 +22,7 @@ struct MenuBarView: View {
 
     private func isBusy(_ tunnel: Tunnel) -> Bool {
         let status = tunnelManager.connectionStatus(for: tunnel)
-        return status == .connecting || status == .reconnecting
+        return status == .connecting || (status == .reconnecting && !tunnelManager.canStopReconnect(tunnel))
     }
 
     var body: some View {

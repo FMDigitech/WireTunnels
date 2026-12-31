@@ -18,6 +18,12 @@ if /usr/libexec/PlistBuddy -c "Print :Program" "$PLIST" >/dev/null 2>&1; then
     exit 1
 fi
 
+process_type=$(/usr/libexec/PlistBuddy -c "Print :ProcessType" "$PLIST" 2>/dev/null || true)
+if [[ "$process_type" != "Interactive" ]]; then
+    echo "The helper must be Interactive: otherwise macOS throttles it and the tunnels it runs (#51)" >&2
+    exit 1
+fi
+
 echo "Helper launchd plist is configured for SMAppService"
 
 if [[ $# -gt 0 ]]; then

@@ -19,13 +19,23 @@ private final class TestCommands {
     var clearedRoutes: [UUID] = []
     var clearedSessions: [UUID] = []
     var onStop: (() -> Void)?
+    var delay: UInt64 = 0
+    var stopFailures = 0
 
     func stopTunnel(configPath: String) async throws {
         stopped.append(configPath)
         onStop?()
+        try await Task.sleep(nanoseconds: delay)
+        if stopFailures > 0 {
+            stopFailures -= 1
+            throw CommandError.managedTunnelFailed("no answer")
+        }
     }
 
-    func startTunnel(configPath: String) async throws { started.append(configPath) }
+    func startTunnel(configPath: String) async throws {
+        started.append(configPath)
+        try await Task.sleep(nanoseconds: delay)
+    }
     func syncRoutes(ownerId: UUID, entries: [String]) async throws {
         precondition(entries.isEmpty, "A completed stop must remove its exclusion routes")
         clearedRoutes.append(ownerId)
@@ -77,6 +87,8 @@ private final class StopFixture {
     var isShuttingDown = false
     var connectingTunnels: Set<UUID> = []
     var disconnectingTunnels: Set<UUID> = []
+    var reconnectingTunnels: Set<UUID> = []
+    var stopRequests: Set<UUID> = []
     var connectingChains: Set<UUID> = []
     var activeChain: TestChain?
     var killSwitchArmedTunnelIDs: Set<UUID>
@@ -230,6 +242,42 @@ struct NetworkPolicyStopTests {
         }
         await split.restart()
         expect(split.commandService.started == ["/private/tmp/runtime.conf"], "An app-split tunnel must restart")
+        // Issue #51: Disconnect pressed while the tunnel is being reconnected.
+        func disconnectDuringRestart(_ fixture: StopFixture, after: UInt64) async -> Bool {
+            fixture.commandService.delay = 200_000_000
+            let restart = Task { await fixture.restart() }
+            try? await Task.sleep(nanoseconds: after)
+            let done = await fixture.disconnectTunnel(fixture.tunnels[0])
+            await restart.value
+            expect(fixture.reconnectingTunnels.isEmpty && fixture.stopRequests.isEmpty, "A finished request was retained")
+            return done
+        }
+        let stopping = StopFixture()
+        let endedByRestart = await disconnectDuringRestart(stopping, after: 50_000_000)
+        expect(endedByRestart, "Disconnect during a reconnect's stop must succeed")
+        expectStopped(stopping, context: "Disconnect during a reconnect's stop")
+
+        let starting = StopFixture()
+        let endedAfterStart = await disconnectDuringRestart(starting, after: 300_000_000)
+        expect(endedAfterStart && !starting.tunnels[0].isActive && starting.commandService.stopped.count == 2,
+            "Disconnect during a reconnect's start must stop the tunnel once it is up")
+
+        let failing = StopFixture()
+        failing.commandService.stopFailures = 1
+        let endedAfterFailure = await disconnectDuringRestart(failing, after: 50_000_000)
+        expect(endedAfterFailure && failing.failures.isEmpty && failing.commandService.started.isEmpty
+            && failing.commandService.stopped == ["/private/tmp/runtime.conf", "/private/tmp/runtime.conf"],
+            "Disconnect must try its own stop when the reconnect's one fails")
+
+        let yielding = StopFixture()
+        let other = UUID()
+        yielding.disconnectingTunnels = [other]
+        let waiting = Task { await yielding.restart() }
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        expect(yielding.commandService.started.isEmpty, "A reconnect must not start ahead of another tunnel's Disconnect")
+        yielding.disconnectingTunnels = []
+        await waiting.value
+        expect(yielding.commandService.started.count == 1, "The reconnect must go on after the other Disconnect")
         print("PASS: production policy-veto and ordinary stops finalize protection, managed sessions, and runtime state")
     }
 }

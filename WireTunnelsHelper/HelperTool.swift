@@ -3,7 +3,7 @@ import Darwin.membership
 import Foundation
 import Security
 
-private let helperVersionNumber = "1.2.2"
+private let helperVersionNumber = "1.2.3"
 private let helperProtocolRevisionValue = "ethernet-subnets-v1-helper-tools-profile-dns-awg-engine-marker-proxy-flush-listening-ports-profile-firewall-user-kill-switch-app-split-routes-6-inventory-block-option"
 private let applicationIdentifier = "com.fmdigitech.WireTunnels"
 private let applicationTeamIdentifier = "48W4Z4X56T"

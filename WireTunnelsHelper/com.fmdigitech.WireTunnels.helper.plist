@@ -13,6 +13,9 @@
     <string>Contents/Library/LaunchDaemons/com.fmdigitech.WireTunnels.helper</string>
     <key>RunAtLoad</key>
     <true/>
+    <!-- Without this macOS throttles the helper and the wireguard-go processes it starts (#51). -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
     <key>AssociatedBundleIdentifiers</key>
     <array>
         <string>com.fmdigitech.WireTunnels</string>

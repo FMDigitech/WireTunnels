@@ -52,6 +52,21 @@ final class ToolInstaller {
     private let fileManager = FileManager.default
     // Serializes installs and verifications from helper start, XPC calls and tool launches.
     private let lock = NSLock()
+    /// The file each tool last passed its check with. Only root can change bin/, and any change to a
+    /// file changes its ctime, so an identical one needs no new check: hashing it at every status
+    /// poll held up every other request on a busy Mac (#51).
+    private var verified: [String: FileIdentity] = [:]
+
+    private struct FileIdentity: Equatable {
+        let device: dev_t, inode: ino_t, size: off_t, changedSeconds: Int, changedNanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard lstat(url.path, &info) == 0 else { return nil }
+            (device, inode, size) = (info.st_dev, info.st_ino, info.st_size)
+            (changedSeconds, changedNanoseconds) = (info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec)
+        }
+    }
     private let logger = Logger(subsystem: "com.fmdigitech.WireTunnels", category: "tool-installer")
     // Also receives each logged message, so the helper can pass it on to the app's log.
     private let onEvent: (_ isError: Bool, _ message: String) -> Void
@@ -146,7 +161,11 @@ final class ToolInstaller {
             let url = binDirectory.appendingPathComponent(tool.name, isDirectory: false)
             try requireRegularFile(url, name: tool.name)
             try requireProtected(url, name: tool.name)
+            // Read before the check, so a file changed during it is checked again next time.
+            let identity = FileIdentity(url)
+            if let identity, verified[tool.name] == identity { continue }
             try check(url, tool: tool)
+            verified[tool.name] = identity
         }
     }
 
@@ -202,9 +221,11 @@ final class ToolInstaller {
                   let code,
                   SecRequirementCreateWithString(requirementText as CFString, [], &requirement) == errSecSuccess,
                   let requirement,
+                  // Without noNetworkAccess macOS may look up revocation online and wait for it, also when
+                  // DNS goes through a tunnel that is down.
                   SecStaticCodeCheckValidity(
                       code,
-                      SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate),
+                      SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate).union(.noNetworkAccess),
                       requirement
                   ) == errSecSuccess else {
                 throw ToolInstallError.verificationFailed(tool.name)

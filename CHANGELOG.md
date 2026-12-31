@@ -2,6 +2,23 @@
 
 This file tracks work in progress toward the next release and keeps the shipped ones as technical/QA reference. It's more detailed than the public release notes in `appcast.xml` — distill the "Public release notes (draft)" section of the unreleased version into `appcast.xml` once a build is actually signed and tagged.
 
+## 1.2.3 (20) — released 2026-12-31
+
+Bug fixes for #51. Thanks to [@kuniakil](https://github.com/kuniakil) for the system log that corrected our first explanation.
+
+### Tunnel and helper stalling on a busy Mac (#51)
+- **The helper and its tunnels are no longer throttled by macOS.** The helper's launchd plist set no `ProcessType`, so macOS limited its CPU and disk use, and that of the `wireguard-go` processes it starts, which carry the traffic: priority 20 instead of an app's 31, measured on temporary launchd jobs. It is now `Interactive`. This is the likely cause of the reported stalls, not a proven one: the reporter's status checks slowed down first, on a loaded Mac, and the tunnel's DNS stopped answering half a minute later.
+- **The WireGuard tools are not verified again while they are unchanged.** They were hashed twice at every status poll, one request at a time. In the report a Disconnect spent 434 of its 442 seconds there. They are still checked at helper start and after any change to the files.
+- **Checking the tools no longer uses the network.** macOS could look up certificate revocation online. This was our first explanation for the stall; the reporter's system log shows these lookups took at most about 3 seconds. The tools must still carry the team's signature.
+- **Disconnect works during a reconnect.** The switch was disabled while a tunnel reconnected, and a request made anyway was dropped. The tunnel now stays down if the reconnect is stopping it, or is stopped as soon as it is back up. Another tunnel's reconnect waits for a Disconnect before starting its tunnel again. A stop the helper is already running is not interrupted.
+
+The helper version is now 1.2.3, so the helper is replaced and registered again with the new launchd settings.
+
+### Public release notes (draft)
+- Fix: on a busy Mac, macOS could slow down the helper and the tunnels it runs; they now get the same priority as an app (thanks @kuniakil, #51)
+- Fix: Disconnect could wait for minutes behind repeated checks of the bundled WireGuard tools (thanks @kuniakil, #51)
+- Fix: Disconnect now works while a tunnel is reconnecting (#51)
+
 ## 1.2.2 (19) — released 2026-12-30
 
 Bug fixes and one new option. Thanks to [@ziyamamedov](https://github.com/ziyamamedov) (#52) and [@kuniakil](https://github.com/kuniakil) (#51) for the detailed reports, and to [@chocholom](https://github.com/chocholom) for two contributions (#53, #54).
